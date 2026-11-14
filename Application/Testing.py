@@ -110,6 +110,11 @@ def test_history() -> list[dict]:
     ]
 
 
+def _hours(noon_temp: float) -> list[float]:
+    """A day's hourly temperatures around a noon value: coolest at 5:00, warmest at 15:00."""
+    return [round(noon_temp - 6 + 8 * max(0.0, 1 - abs(h - 15) / 10), 1) for h in range(24)]
+
+
 def test_fire_weather() -> list[dict]:
     """The settings above as a daily noon series for the Fire Weather Index, oldest day first."""
     today = datetime.now().date()
@@ -118,13 +123,17 @@ def test_fire_weather() -> list[dict]:
     for back in range(DRY_DAYS_BEFORE, 0, -1):
         date = today - timedelta(days=back)
         days.append({"date": f"{date}", "month": date.month, "temp": float(TEMPERATURE_C), "rh": float(HUMIDITY),
-                     "wind": wind, "rain": 0.0, "tmax": float(TEMPERATURE_C) + 2, "forecast": False,
+                     "wind": wind, "rain": 0.0, "rain_day": 0.0, "tmax": float(TEMPERATURE_C) + 2, "forecast": False,
+                     "wind_max": wind, "morning_temp": float(TEMPERATURE_C) - 6, "morning_wind": wind,
+                     "hours": _hours(float(TEMPERATURE_C)),
                      "code": SKY_CODES[SKY.strip().lower()]})
     for ahead, (temp_change, rh_change, rain) in enumerate(FORECAST):
         date = today + timedelta(days=ahead)
         temp = float(TEMPERATURE_C + temp_change)
         rh = float(min(max(HUMIDITY + rh_change, 1), 100))
         days.append({"date": f"{date}", "month": date.month, "temp": temp, "rh": rh,
-                     "wind": wind, "rain": float(rain), "tmax": temp + 2, "forecast": True,
+                     "wind": wind, "rain": float(rain), "rain_day": float(rain), "tmax": temp + 2, "forecast": True,
+                     "wind_max": wind, "morning_temp": temp - 6, "morning_wind": wind,
+                     "hours": _hours(temp),
                      "code": SKY_CODES["rain"] if rain else SKY_CODES[SKY.strip().lower()]})
     return days

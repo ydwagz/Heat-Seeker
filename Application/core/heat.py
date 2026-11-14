@@ -97,7 +97,7 @@ def fetch_fire_weather(lat: float = TBILISI[0], lon: float = TBILISI[1]) -> list
             "latitude": lat,
             "longitude": lon,
             "hourly": "temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation",
-            "daily": "temperature_2m_max,weather_code",
+            "daily": "temperature_2m_max,weather_code,precipitation_sum,wind_speed_10m_max",
             "past_days": FIRE_WEATHER_PAST_DAYS,
             "forecast_days": FORECAST_DAYS,
             "timezone": "auto",
@@ -110,6 +110,18 @@ def fetch_fire_weather(lat: float = TBILISI[0], lon: float = TBILISI[1]) -> list
     today = data["daily"]["time"][FIRE_WEATHER_PAST_DAYS]  # first forecast day = today, local time
     tmax = dict(zip(daily["time"], daily["temperature_2m_max"]))
     codes = dict(zip(daily["time"], daily["weather_code"]))
+    rain_totals = dict(zip(daily["time"], daily["precipitation_sum"]))
+    wind_max = dict(zip(daily["time"], daily["wind_speed_10m_max"]))
+    # Every hour's temperature per day, for the temperature change alerts
+    hours_by_date: dict[str, list] = {}
+    for i, stamp in enumerate(hourly["time"]):
+        hours_by_date.setdefault(stamp[:10], []).append(hourly["temperature_2m"][i])
+    # The weather at 8:00 each day, for the morning message
+    morning = {
+        stamp[:10]: (hourly["temperature_2m"][i], hourly["wind_speed_10m"][i])
+        for i, stamp in enumerate(hourly["time"])
+        if stamp.endswith("T08:00")
+    }
 
     days = []
     times = hourly["time"]
@@ -133,6 +145,11 @@ def fetch_fire_weather(lat: float = TBILISI[0], lon: float = TBILISI[1]) -> list
                 "rain": sum(rain_hours),
                 "tmax": tmax.get(date),
                 "code": codes.get(date),  # the day's main weather (WMO code), for its picture
+                "rain_day": rain_totals.get(date),  # rain over the whole calendar day (mm), for its picture
+                "wind_max": wind_max.get(date),  # strongest wind of the day (km/h)
+                "morning_temp": morning.get(date, (None, None))[0],  # at 8:00, for the morning message
+                "morning_wind": morning.get(date, (None, None))[1],
+                "hours": hours_by_date.get(date, []),  # temperature at 0:00, 1:00 ... 23:00
                 "forecast": date >= today,
             }
         )

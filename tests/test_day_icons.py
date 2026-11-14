@@ -21,3 +21,19 @@ from main import day_icon_name
 )
 def test_day_picture(code, wind, picture):
     assert day_icon_name({"code": code, "wind": wind}) == picture
+
+
+@pytest.mark.parametrize(
+    "code, rain_day, picture",
+    [
+        (61, 0.1, "weather_cloud.png"),  # a trace of drizzle is not a rainy day
+        (61, 0.9, "weather_cloud.png"),
+        (61, 1.0, "weather_rain.png"),
+        (61, 6.0, "weather_rain.png"),
+        (73, 0.2, "weather_cloud.png"),  # a few flakes
+        (73, 2.0, "weather_snow.png"),
+        (3, 0.0, "weather_cloud.png"),
+    ],
+)
+def test_rain_needs_a_real_amount(code, rain_day, picture):
+    assert day_icon_name({"code": code, "wind": 5, "rain_day": rain_day}) == picture

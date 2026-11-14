@@ -8,6 +8,11 @@ from pathlib import Path
 import flet as ft
 import flet.canvas as cv
 
+try:  # morning notifications; the app works without them (e.g. an older install)
+    import flet_notifications as ftn
+except ImportError:
+    ftn = None
+
 from core.fire_sim import (
     ASH,
     FIRE,
@@ -26,6 +31,8 @@ from core.fire_sim import (
 )
 from core import fwi
 from core.heat import fetch_current_weather, fetch_fire_weather, heat_risk_checker, search_places
+from core.alerts import SHIFT_C, hourly_series, temperature_shifts
+from core.morning import MORNING_HOUR, morning_advice
 from core.nasa_firms import DAYS as FIRE_DAYS
 from core.nasa_firms import (
     MIN_DAYS_SEEN,
@@ -44,7 +51,6 @@ from translations import (
     MONTHS,
     REGION_NAMES,
     WEEKDAYS,
-    georgian_genitive,
     translate,
 )
 
@@ -60,18 +66,24 @@ GRID_SIZE = 10
 STEP_SECONDS = 0.25  # pause between fire spread steps in the Predict fire animation
 SAMPLE_CELL = 26  # px per cell in the prediction forest
 WEATHER_REFRESH_SECONDS = 15 * 60  # Open-Meteo updates current weather every 15 minutes
+MORNING_DAYS = 7  # morning messages written ahead: one per forecast day
+MORNING_ID = 8000  # notification ids MORNING_ID .. MORNING_ID + 6
+ALERT_ID = 8100  # temperature change alerts: ALERT_ID .. ALERT_ID + 4
+ALERT_SLOTS = 5
 CASE_OBJECTS = {key: obj for key, _, obj in SCENARIOS}
 
-# Design system palette
-CANVAS = "#F8F9FA"  # background
-CARD = "#FFFFFF"  # surfaces (cards)
-PANEL = "#F3F4F6"  # neutral soft fill: map, loading states
-LINE = "#E5E7EB"  # borders, dividers
-FOREST = "#1A7F4B"  # primary green: main actions, active states, positive status
-MINT = "#E8F5EE"  # soft green: positive status backgrounds, selected cards
-INK = "#111827"  # text primary
-MUTED = "#4B5563"  # text secondary (a step darker than usual, for reading outdoors)
-FAINT = "#6B7280"  # text tertiary
+# Design: "fire lookout". A deep forest-green band like a ranger station's sign, a pale sage
+# page, and white signboards with a thin border instead of floating shadows.
+BAND = "#1F4D3A"  # lookout green: header band, active tab, loading screen
+CANVAS = "#EDF1EC"  # pale sage page
+CARD = "#FFFFFF"  # signboards
+PANEL = "#E3EAE2"  # soft sage fill: stats strip, waiting states
+LINE = "#D3DDD2"  # signboard borders, dividers
+FOREST = "#2B6A4C"  # pine: buttons, links, safe status
+MINT = "#DCEBDF"  # soft green: safe backgrounds, selected cards
+INK = "#18211C"  # text primary
+MUTED = "#4A5650"  # text secondary (dark enough to read outdoors)
+FAINT = "#6A756F"  # text tertiary
 FLAME = "#DC2626"  # danger / warning, fires
 FLAME_TINT = "#FEE2E2"
 BURNED = "#57534E"  # charred tree in the forest grids
@@ -94,7 +106,12 @@ FONT_FILES = {
     "Noto Georgian Medium": "/fonts/NotoSansGeorgian-Medium.ttf",
     "Noto Georgian SemiBold": "/fonts/NotoSansGeorgian-SemiBold.ttf",
     "Noto Georgian Bold": "/fonts/NotoSansGeorgian-Bold.ttf",
+    # Condensed sign lettering for what is read at a glance: danger level, temperature, titles
+    "Barlow Condensed Medium": "/fonts/BarlowCondensed-Medium.ttf",
+    "Barlow Condensed SemiBold": "/fonts/BarlowCondensed-SemiBold.ttf",
+    "Barlow Condensed Bold": "/fonts/BarlowCondensed-Bold.ttf",
 }
+DISPLAY = "Barlow Condensed"
 _WEIGHT_SUFFIX = {ft.FontWeight.W_500: " Medium", ft.FontWeight.W_600: " SemiBold", ft.FontWeight.W_700: " Bold"}
 
 
@@ -121,22 +138,19 @@ RISK_BANDS = [
     ("Extreme Danger", "#991B1B", 140),
 ]
 RISK_COLORS = {level: color for level, color, _ in RISK_BANDS}
-# One 4-step risk palette for the whole app: green, yellow, orange, red
-RISK_GRADIENT = ["#22C55E", "#EAB308", "#F97316", "#EF4444"]
 # Heat-risk pill background for each band
 HEAT_TINTS = {"Safe": MINT, "Caution": "#FEF9C3", "Extreme Caution": "#FFEDD5", "Danger": FLAME_TINT, "Extreme Danger": "#FECACA"}
-# Meter thumb fill: the gradient colour under each band, so the thumb reads as "you are here"
-RISK_THUMB = {"Safe": "#22C55E", "Caution": "#84CC16", "Extreme Caution": "#EAB308", "Danger": "#F97316", "Extreme Danger": "#EF4444"}
-SCALE_MIN_F = 40
 
 # Fire danger classes of EFFIS (from the Fire Weather Index): (text colour, card tint), as a
 # traffic light anyone reads at a glance: green = safe, yellow = caution, red = danger, with the
 # red getting darker as the danger grows. "Low/Moderate/High/Extreme" also colour the forest cases.
+# Text colour and soft background per danger class. Green calms, amber asks for care,
+# orange and red warn: the same order as a traffic light, so it reads without words.
 DANGER_COLORS = {
-    "Very low": (FOREST, MINT),
-    "Low": (FOREST, MINT),
+    "Very low": ("#1E7A46", "#E3F3E8"),
+    "Low": ("#4D7C0F", "#EEF7DC"),
     "Moderate": ("#A16207", "#FEF3C7"),
-    "High": ("#DC2626", "#FEE2E2"),
+    "High": ("#C2410C", "#FFEDD5"),
     "Very high": ("#B91C1C", "#FEE2E2"),
     "Extreme": ("#7F1D1D", "#FECACA"),
 }
@@ -173,6 +187,14 @@ def text(value="", size=14, color=INK, weight=None, text_align=ft.TextAlign.CENT
     )
 
 
+def display(value="", size=28, color=INK, weight=ft.FontWeight.W_700, text_align=ft.TextAlign.CENTER, **kwargs) -> ft.Text:
+    """Condensed sign lettering (Barlow Condensed). Georgian letters use bold Noto Sans Georgian."""
+    return ft.Text(
+        value, size=size, color=color, weight=weight, font_family=DISPLAY + _WEIGHT_SUFFIX.get(weight, " Bold"),
+        font_family_fallback=georgian_for(weight), text_align=text_align, **kwargs,
+    )
+
+
 def rich(template_text: str, bold_color: str | None = None, bold_weight=ft.FontWeight.W_700) -> list[ft.TextSpan]:
     """Turn 'plain **bold** plain' into spans; bold parts can take a colour and weight."""
     spans = []
@@ -195,11 +217,20 @@ def rich(template_text: str, bold_color: str | None = None, bold_weight=ft.FontW
 
 def title(value: str, lang: str = "en") -> ft.Text:
     # Georgian words are longer and its letters wider, so screen titles step down a size
-    return text(value, size=28 if lang == "en" else 24, weight=ft.FontWeight.W_700)
+    return display(value, size=36 if lang == "en" else 26)
 
 
 def section_title(value: str) -> ft.Text:
-    return text(value, size=17, weight=ft.FontWeight.W_600)
+    return display(value, size=24, weight=ft.FontWeight.W_600)
+
+
+def section_header(icon: ft.IconData, label: str, color: str, tint: str) -> ft.Row:
+    heading = section_title(label)
+    if len(label) > 24:  # long headings (mostly Georgian) step down so they keep to two lines
+        heading.size = 20
+    heading.text_align = ft.TextAlign.LEFT
+    heading.expand = True
+    return ft.Row([icon_badge(ft.Icon(icon, color=color, size=20), tint, size=38), heading], spacing=12)
 
 
 def intro(value: str) -> ft.Text:
@@ -213,10 +244,11 @@ def image(name: str, width: float, height: float | None = None) -> ft.Image:
 
 
 def card(content: ft.Control, **kwargs) -> ft.Container:
-    """White surface with the soft two-layer shadow."""
+    """White signboard: a thin sage border and square-ish corners, no floating shadow."""
     kwargs.setdefault("padding", 18)
     kwargs.setdefault("bgcolor", CARD)
-    return ft.Container(content=content, border_radius=16, shadow=SHADOW, **kwargs)
+    kwargs.setdefault("border", ft.Border.all(1, LINE))
+    return ft.Container(content=content, border_radius=14, **kwargs)
 
 
 def pill(label: ft.Text, color: str, tint: str, icon: ft.IconData | None = None) -> ft.Container:
@@ -236,13 +268,15 @@ def icon_badge(icon: ft.Control, tint: str = MINT, size: int = 44) -> ft.Contain
     return ft.Container(icon, width=size, height=size, border_radius=size / 2, bgcolor=tint, alignment=ft.Alignment.CENTER)
 
 
-def primary_button(label: str, on_click) -> ft.FilledButton:
+def primary_button(label: str, on_click, color: str = FOREST, icon: ft.IconData | None = None) -> ft.FilledButton:
     return ft.FilledButton(
         label,
+        icon=icon,
         on_click=on_click,
-        height=48,
+        height=52,
         style=ft.ButtonStyle(
-            bgcolor={ft.ControlState.DISABLED: LINE, ft.ControlState.DEFAULT: FOREST},
+            icon_color=CARD,
+            bgcolor={ft.ControlState.DISABLED: LINE, ft.ControlState.DEFAULT: color},
             color={ft.ControlState.DISABLED: MUTED, ft.ControlState.DEFAULT: CARD},
             overlay_color=ft.Colors.with_opacity(0.12, CARD),
             shape=ft.RoundedRectangleBorder(radius=12),
@@ -362,13 +396,14 @@ def fire_weather_index(series: list[dict]) -> list[dict]:
     return [{**day, "fwi": result} for day, result in zip(series, results)]
 
 
-LOADER_BG = "#DCEAF6"  # same light blue as the app icon and the phone's splash screen
+LOADER_BG = "#1F4D3A"  # lookout green, like the header band and the phone's splash screen
 
 
 class LoadingScreen:
-    """Loading, step 3 (steps 1 and 2 are the phone's splash and Flet's startup screen, set in
-    pyproject.toml): the app's artwork, name and a progress bar over the app, on the same blue,
-    until the first weather arrives. Then it fades into the Home screen."""
+    """The one loading screen inside the app: artwork, name, a progress bar that fills as each
+    startup step finishes, and a small grey line saying what is happening. It sits on the same
+    lookout green as the phone's splash screen and Flet's startup screen (pyproject.toml), which
+    show nothing else, so starting up looks like a single screen."""
 
     MIN_SECONDS = 1.2  # long enough to read, so it doesn't just flash
 
@@ -377,11 +412,17 @@ class LoadingScreen:
         t = app.t
         self.shown_at = asyncio.get_event_loop().time()
         self.done = False
+        self.target = 0.08
         self.art = ft.Container(
             image("splash.png", 220),
             scale=1.0,
             animate_scale=ft.Animation(1100, ft.AnimationCurve.EASE_IN_OUT),
         )
+        self.bar = ft.ProgressBar(
+            value=0.0, width=220, bar_height=6, border_radius=3, color=CARD,
+            bgcolor=ft.Colors.with_opacity(0.22, CARD),
+        )
+        self.step_text = text(t("loading.step.start"), size=13, color=ft.Colors.with_opacity(0.62, CARD), width=300)
         self.control = ft.Container(
             left=0, top=0, right=0, bottom=0,
             bgcolor=LOADER_BG,
@@ -391,12 +432,12 @@ class LoadingScreen:
             content=ft.Column(
                 [
                     self.art,
-                    text("Heat-Seeker", size=28, weight=ft.FontWeight.W_700),
-                    text(t("loading.tagline"), size=14.5, color=MUTED),
-                    ft.Container(height=26),
-                    ft.ProgressBar(width=160, bar_height=4, border_radius=2, color=FOREST, bgcolor="#C3D7EA"),
-                    ft.Container(height=10),
-                    text(t("loading.weather", city=app.city_name()), size=13, color=MUTED),
+                    display("Heat-Seeker", size=44, color=CARD),
+                    text(t("loading.tagline"), size=15, color=ft.Colors.with_opacity(0.8, CARD)),
+                    ft.Container(height=28),
+                    self.bar,
+                    ft.Container(height=8),
+                    self.step_text,
                 ],
                 spacing=4,
                 tight=True,
@@ -404,18 +445,39 @@ class LoadingScreen:
             ),
         )
 
+    def step(self, value: float, key: str):
+        """A startup step has begun: move the bar's goal forward and say what is happening."""
+        self.target = max(self.target, value)
+        self.step_text.value = self.app.t(key)
+
     async def pulse(self):
-        """Let the artwork gently breathe while waiting."""
+        """Fill the bar smoothly towards the current step (creeping on slowly while a step takes
+        long, so it never looks stuck) and let the artwork gently breathe."""
+        tick = 0
         while not self.done:
-            self.art.scale = 1.06 if self.art.scale == 1.0 else 1.0
+            value = self.bar.value or 0.0
+            if value < self.target:
+                value += max((self.target - value) * 0.18, 0.004)
+            elif value < min(self.target + 0.08, 0.97):
+                value += 0.0015  # waiting on the network: keep moving, but never reach the end
+            self.bar.value = min(value, 1.0)
+            if tick % 14 == 0:
+                self.art.scale = 1.05 if self.art.scale == 1.0 else 1.0
+            tick += 1
             self.app.page.update()
-            await asyncio.sleep(1.1)
+            await asyncio.sleep(0.08)
 
     async def finish(self):
+        self.step(1.0, "loading.step.almost")
         elapsed = asyncio.get_event_loop().time() - self.shown_at
         if elapsed < self.MIN_SECONDS:
             await asyncio.sleep(self.MIN_SECONDS - elapsed)
+        for _ in range(12):  # let the bar reach the end before fading
+            if (self.bar.value or 0) >= 0.99:
+                break
+            await asyncio.sleep(0.08)
         self.done = True
+        self.bar.value = 1.0
         self.control.opacity = 0
         self.app.page.update()
         await asyncio.sleep(0.5)
@@ -453,13 +515,28 @@ class App:
         self.views: "Views | None" = None
         self.prefs = ft.SharedPreferences()  # remembers language and unit between launches
         self.loader: "LoadingScreen | None" = None  # shown until the first weather arrives
+        # Morning message at 8:00: "on", "off", or None while the user hasn't been asked yet
+        self.morning: str | None = None
+        self.alerts: str | None = None  # temperature change alerts: "on", "off" or None (not asked)
+        self.notify_allowed = False  # the phone has allowed notifications: don't ask again
+        self.notifications = None  # the notifications service, on phones only
 
     # --- Saved settings ---------------------------------------------------------
     async def load_settings(self):
         try:
-            lang, unit = await self.prefs.get("lang"), await self.prefs.get("unit")
+            # A storage read that never answers must not keep the app from starting
+            lang = await asyncio.wait_for(self.prefs.get("lang"), 3)
+            unit = await asyncio.wait_for(self.prefs.get("unit"), 3)
+            morning = await asyncio.wait_for(self.prefs.get("morning"), 3)
+            alerts = await asyncio.wait_for(self.prefs.get("alerts"), 3)
+            allowed = await asyncio.wait_for(self.prefs.get("notify_allowed"), 3)
         except Exception:
-            return  # storage unavailable: keep the defaults
+            return  # storage unavailable or too slow: keep the defaults
+        if morning in ("on", "off"):
+            self.morning = morning
+        if alerts in ("on", "off"):
+            self.alerts = alerts
+        self.notify_allowed = allowed == "yes"
         if lang in LANGUAGES:
             self.lang = lang
         if unit in ("C", "F"):
@@ -520,11 +597,13 @@ class App:
         self.page.run_task(self.save_setting, "lang", lang)
         self.page.pop_dialog()
         self.build()
+        self.page.run_task(self.schedule_notifications)  # notifications follow the app's language
         self.page.show_dialog(settings_sheet(self))  # reopen so the switch is visible in the new language
 
     def set_unit(self, unit: str):
         self.unit = unit
         self.page.run_task(self.save_setting, "unit", unit)
+        self.page.run_task(self.schedule_notifications)
         self.views.weather.render()
         self.views.prediction.render()
         self.page.update()
@@ -541,6 +620,7 @@ class App:
         self.weather_status = "loading"
         self.prediction_status = "running" if self.weather else "waiting"
         self.views.render_all()
+        self.loading_step(0.4, "loading.step.apis")
         self.page.update()
         if Testing.TESTING:
             w, series = Testing.test_weather(), Testing.test_fire_weather()
@@ -561,23 +641,31 @@ class App:
             return
         self.weather, self.weather_status = w, "ready"
         self.views.weather.render()
+        self.loading_step(0.65, "loading.step.weather")
         self.page.update()
-        self._hide_loader()
         if isinstance(series, Exception):  # live weather is shown, only the fire danger is missing
             self.fire_days, self.prediction = None, None
             self.prediction_status = "error"
             self.views.prediction.render()
+            self.views.sign.render()
             self.views.shortcuts.render()
             self.page.update()
+            self._hide_loader()
             return
+        self.loading_step(0.82, "loading.step.danger")
         self.fire_days = fire_weather_index(series)
         await self.run_prediction()
+        self._hide_loader()
 
     def show_loader(self):
         self.loader = LoadingScreen(self)
         self.page.overlay.append(self.loader.control)
         self.page.update()
         self.page.run_task(self.loader.pulse)
+
+    def loading_step(self, value: float, key: str):
+        if self.loader:
+            self.loader.step(value, key)
 
     def _hide_loader(self):
         if self.loader:
@@ -598,6 +686,7 @@ class App:
         self._predicting = True
         self.prediction_status = "running"
         self.views.prediction.render()
+        self.views.sign.render()
         self.views.shortcuts.render()
         self.page.update()
         w = self.weather
@@ -612,12 +701,193 @@ class App:
         self.prediction = {"weather": w, "result": p, "fwi": today, "week": week}
         self.prediction_status = "ready"
         self._predicting = False
+        self.page.run_task(self.schedule_notifications)  # new forecast: new messages and alerts
         self.views.prediction.render()
+        self.views.sign.render()
         self.views.shortcuts.render()
         self.page.update()
         if self._queued:
             self._queued = False
             await self.run_prediction()
+
+    # --- Morning message --------------------------------------------------------------
+    def can_notify(self) -> bool:
+        """Scheduled notifications need the phone app (not the PC window or a browser)."""
+        phones = (ft.PagePlatform.ANDROID, ft.PagePlatform.ANDROID_TV, ft.PagePlatform.IOS)
+        return self.notifications is not None and not self.page.web and self.page.platform in phones
+
+    async def ask_on_start(self):
+        """Ask the phone for notification permission once the app has started. Asked at every
+        start until it's allowed; once allowed, never again. Allowing turns on the 8:00 message
+        and the temperature alerts (unless they were switched off in Settings)."""
+        if not self.can_notify() or self.notify_allowed:
+            return
+        for _ in range(60):  # wait for the loading screen to go, so the question isn't hidden
+            if self.loader is None:
+                break
+            await asyncio.sleep(0.5)
+        await asyncio.sleep(0.8)
+        try:
+            allowed = await self.notifications.request_permissions()
+        except Exception:
+            return
+        if not allowed:
+            return  # asked again at the next start
+        self.notify_allowed = True
+        await self.save_setting("notify_allowed", "yes")
+        if self.morning is None:
+            self.morning = "on"
+            await self.save_setting("morning", "on")
+        if self.alerts is None:
+            self.alerts = "on"
+            await self.save_setting("alerts", "on")
+        await self.schedule_notifications()
+
+    async def ask_permission(self) -> bool:
+        try:
+            allowed = await self.notifications.request_permissions()
+        except Exception:
+            allowed = False
+        if not allowed:
+            self.page.show_dialog(ft.SnackBar(text(self.t("morning.denied"), color=CARD), bgcolor=INK))
+        else:
+            self.notify_allowed = True
+            await self.save_setting("notify_allowed", "yes")
+        return allowed
+
+    async def set_notifications(self, morning: bool | None = None, alerts: bool | None = None):
+        """Turn the 8:00 message and/or the temperature alerts on or off. Turning one on asks the
+        phone for permission first; if that's refused, it stays off."""
+        turning_on = bool(morning) or bool(alerts)
+        allowed = await self.ask_permission() if turning_on else True
+        if morning is not None:
+            self.morning = "on" if morning and allowed else "off"
+            await self.save_setting("morning", self.morning)
+            if self.morning == "off":
+                await self.cancel_ids(MORNING_ID, MORNING_DAYS)
+        if alerts is not None:
+            self.alerts = "on" if alerts and allowed else "off"
+            await self.save_setting("alerts", self.alerts)
+            if self.alerts == "off":
+                await self.cancel_ids(ALERT_ID, ALERT_SLOTS)
+        self.page.update()
+        await self.schedule_notifications()
+
+    async def schedule_notifications(self):
+        await self.schedule_mornings()
+        await self.schedule_alerts()
+
+    async def cancel_ids(self, first: int, count: int):
+        for i in range(count):
+            try:
+                await self.notifications.cancel(first + i)
+            except Exception:
+                pass
+
+    def channel(self, kind: str):
+        """Android notification channel in the app's language. Its name is fixed when Android first
+        sees it, so each language has its own channel and the other language's one is removed."""
+        t = self.t
+        return ftn.NotificationChannel(
+            id=f"{kind}_{self.lang}", name=t(f"{kind}.setting"), description=t(f"{kind}.setting_detail"),
+        )
+
+    async def drop_other_channels(self):
+        for kind in ("morning", "alert"):
+            for lang in LANGUAGES:
+                if lang != self.lang:
+                    try:
+                        await self.notifications.delete_channel(f"{kind}_{lang}")
+                    except Exception:
+                        pass
+
+    async def post(self, id: int, when: datetime, title: str, body: str, kind: str) -> bool:
+        """Hand one notification to the phone; False if notifications are unavailable."""
+        try:
+            await self.notifications.schedule(
+                id,
+                when=when,  # no time zone: that time on the phone's own clock
+                title=title,
+                body=body,
+                options=ftn.NotificationOptions(
+                    android=ftn.AndroidOptions(
+                        channel=self.channel(kind),
+                        style=ftn.AndroidBigTextStyle(text=body),  # the whole text, not cut off
+                        color=BAND,
+                    ),
+                ),
+            )
+            return True
+        except Exception:
+            return False
+
+    def morning_text(self, day: dict) -> tuple[str, str]:
+        """Title and text of one morning's message."""
+        t = self.t
+        temp = day.get("morning_temp")
+        if temp is None:
+            temp = day["temp"]
+        wind = day.get("morning_wind")
+        if wind is None:
+            wind = day["wind"]
+        advice = morning_advice({**day, "danger": day["fwi"].danger})
+        body = t(
+            "morning.body",
+            temp=f"{to_unit(temp, self.unit):.0f}°{self.unit}",
+            wind=f"{wind:.0f}",
+            advice=t(f"morning.advice.{advice}"),
+        )
+        return t("morning.title", city=self.city_name()), body
+
+    async def schedule_mornings(self):
+        """Write the next mornings' messages from the latest forecast and hand them to the phone.
+
+        The phone delivers them at 8:00 even when the app is closed. The text can't be worked out
+        at 8:00 itself (no Python runs then), so it is written from the forecast for 8:00, and
+        rewritten whenever the forecast, place, language or unit changes.
+        """
+        if not self.can_notify() or self.morning != "on" or not self.fire_days or not self.weather:
+            return
+        await self.cancel_ids(MORNING_ID, MORNING_DAYS)
+        await self.drop_other_channels()
+        local_now = datetime.strptime(self.weather["time"], "%Y-%m-%dT%H:%M")  # the place's local time
+        days = [d for d in self.fire_days if d["forecast"]][:MORNING_DAYS]
+        for i, day in enumerate(days):
+            when = datetime.strptime(day["date"], "%Y-%m-%d").replace(hour=MORNING_HOUR)
+            if when <= local_now:
+                continue  # today's 8:00 has passed
+            title, body = self.morning_text(day)
+            if not await self.post(MORNING_ID + i, when, title, body, "morning"):
+                return  # notifications blocked or unavailable: the rest of the app carries on
+
+    def alert_text(self, alert: dict) -> tuple[str, str]:
+        """Title and text of one temperature change alert, in the app's language and unit."""
+        t = self.t
+        up = alert["change"] > 0
+        change = abs(alert["change"]) * (1.8 if self.unit == "F" else 1)
+        body = t(
+            "alert.body_up" if up else "alert.body_down",
+            temp=f"{to_unit(alert['temp'], self.unit):.0f}°{self.unit}",
+            change=f"{change:.0f}",
+        )
+        return t("alert.title_up" if up else "alert.title_down", city=self.city_name()), body
+
+    async def schedule_alerts(self):
+        """Warn when it will be much warmer or colder than at the same hour the day before.
+
+        Like the morning message, the alerts are written ahead from the hourly forecast (no Python
+        runs in the background) and rewritten whenever the forecast, place, language or unit changes.
+        """
+        if not self.can_notify() or self.alerts != "on" or not self.fire_days or not self.weather:
+            return
+        await self.cancel_ids(ALERT_ID, ALERT_SLOTS)
+        await self.drop_other_channels()
+        local_now = datetime.strptime(self.weather["time"], "%Y-%m-%dT%H:%M")
+        series = hourly_series(self.fire_days[-(ALERT_SLOTS + 8):])
+        for i, alert in enumerate(temperature_shifts(series, local_now)[:ALERT_SLOTS]):
+            title, body = self.alert_text(alert)
+            if not await self.post(ALERT_ID + i, alert["when"], title, body, "alert"):
+                return
 
     async def load_fires(self, e=None):
         if self._loading_fires:
@@ -717,37 +987,23 @@ class App:
 # ---------------------------------------------------------------------------
 
 
-def scale_position(hi_f: float) -> float:
-    """Where a heat index sits on the 5-band scale, 0 (coolest) to 1 (hottest)."""
-    lower = SCALE_MIN_F
-    for i, (_, _, upper) in enumerate(RISK_BANDS):
-        if hi_f < upper or i == len(RISK_BANDS) - 1:
-            fraction = min(max((hi_f - lower) / (upper - lower), 0), 1)
-            return (i + fraction) / len(RISK_BANDS)
-        lower = upper
-    return 1.0
-
-
 def metric_label(value: str) -> ft.Text:
     return text(value, size=12, color=MUTED, weight=ft.FontWeight.W_500)
 
 
-def metric(icon: ft.IconData, label: str | ft.Text, value: ft.Text, color: str = MUTED, tint: str = PANEL) -> ft.Control:
-    """One light card in the Humidity / Wind / Clouds row: coloured icon, value, label."""
-    return card(
-        ft.Column(
-            [
-                icon_badge(ft.Icon(icon, color=color, size=16), tint, size=30),
-                ft.Container(height=6),
-                value,
-                label if isinstance(label, ft.Text) else metric_label(label),
-            ],
-            spacing=0,
-            tight=True,
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
+def metric(icon: ft.IconData, label: str | ft.Text, value: ft.Text, color: str = MUTED) -> ft.Control:
+    """One column of the Humidity / Wind / Clouds strip: icon, value, label."""
+    return ft.Column(
+        [
+            ft.Icon(icon, color=color, size=22),
+            ft.Container(height=2),
+            value,
+            label if isinstance(label, ft.Text) else metric_label(label),
+        ],
+        spacing=0,
+        tight=True,
         expand=True,
-        padding=ft.Padding.symmetric(horizontal=6, vertical=10),
+        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
     )
 
 
@@ -756,6 +1012,7 @@ RAIN_CODES = {51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99}
 SNOW_CODES = {71, 73, 75, 77, 85, 86}
 FOG_CODES = {45, 48}
 WINDY_KMH = 30
+RAIN_MIN_MM = 1.0  # less rain than this over a day still reads as a dry, cloudy day
 
 
 def weather_icon_name(w: dict) -> str:
@@ -778,135 +1035,81 @@ def day_icon_name(day: dict) -> str:
     """Picture for a forecast day: snow or rain first, then strong wind, then cloud or sun.
     Days are always shown as daytime, so there is no night picture here."""
     code = day.get("code") or 0
-    if code in SNOW_CODES:
+    amount = day.get("rain_day")
+    wet = amount is None or amount >= RAIN_MIN_MM  # the weather type alone counts a single drop as rain
+    if code in SNOW_CODES and wet:
         return "weather_snow.png"
-    if code in RAIN_CODES:
+    if code in RAIN_CODES and wet:
         return "weather_rain.png"
     if day.get("wind", 0) >= WINDY_KMH:
         return "weather_wind.png"
-    if code in FOG_CODES or code == 3:  # fog or overcast
+    if code in FOG_CODES or code == 3 or code in RAIN_CODES or code in SNOW_CODES:  # fog, overcast, a few drops
         return "weather_cloud.png"
     return "weather_sun.png"  # clear, mainly clear or partly cloudy
 
 
-def weather_picture(w: dict) -> ft.Control:
-    return image("weather/" + weather_icon_name(w), 72)
-
-
-SCALE_WIDTH = 284  # fits inside the weather panel on phones as narrow as 360 dp
-MARKER = 24  # 12px radius
-THUMB_SHADOW = [
-    ft.BoxShadow(blur_radius=6, offset=ft.Offset(0, 2), color=ft.Colors.with_opacity(0.18, "#000000")),
-    ft.BoxShadow(blur_radius=1, offset=ft.Offset(0, 0), color=ft.Colors.with_opacity(0.10, "#000000")),
-]
-
-
 class WeatherPanel:
-    """Location, temperature, feels-like, heat risk meter and conditions on Home."""
+    """Home: temperature, weather picture, heat risk, feels-like and conditions."""
 
-    def __init__(self, app: App):
+    def __init__(self, app: App, sign: "DangerSign"):
         self.app = app
         t = app.t
-        self.city = text("", size=15, color=MUTED, weight=ft.FontWeight.W_500)
-        location = ft.PopupMenuButton(
-            tooltip=t("weather.change_location"),
-            menu_position=ft.PopupMenuPosition.UNDER,
-            content=ft.Container(
-                ft.Row(
-                    [ft.Icon(ft.CupertinoIcons.MAP_PIN, color=MUTED, size=17), self.city,
-                     ft.Icon(ft.CupertinoIcons.CHEVRON_DOWN, color=FAINT, size=13)],
-                    spacing=4,
-                    tight=True,
-                ),
-                padding=ft.Padding.symmetric(horizontal=12, vertical=6),
-                border_radius=999,
-            ),
-            items=[
-                ft.PopupMenuItem(
-                    content=text(app.city_name(name), size=15, text_align=ft.TextAlign.LEFT),
-                    on_click=lambda e, c=(name, lat, lon): app.pick_place(c[0], None, c[1], c[2]),
-                )
-                for name, lat, lon, _ in GEORGIAN_CITIES
-            ],
-        )
-        self.degrees = text("–", size=60, weight=ft.FontWeight.W_700, style=ft.TextStyle(letter_spacing=-0.5, height=1.05))
-        self.picture = ft.Container(width=76, height=72, alignment=ft.Alignment.CENTER)
-        self.feels = text("", size=15, color=MUTED)
-        self.heat_label = text("", size=15, weight=ft.FontWeight.W_600)
+        self.degrees = display("–", size=64, text_align=ft.TextAlign.LEFT, style=ft.TextStyle(height=1.0))
+        self.picture = ft.Container(width=76, height=76, alignment=ft.Alignment.CENTER)
+        self.feels = text("", size=16, color=MUTED, text_align=ft.TextAlign.LEFT)
+        self.heat_label = text("", size=16, weight=ft.FontWeight.W_600)
         self.heat_pill = pill(self.heat_label, FOREST, MINT, ft.CupertinoIcons.THERMOMETER)
         self.heat_pill.visible = False
-        self.marker = ft.Container(
-            width=MARKER, height=MARKER, border_radius=MARKER / 2, bgcolor=FOREST, border=ft.Border.all(4, CARD),
-            shadow=THUMB_SHADOW, left=0, top=0, visible=False,
-        )
-        track = ft.Container(
-            width=SCALE_WIDTH, height=8, top=(MARKER - 8) / 2, border_radius=4,
-            gradient=ft.LinearGradient(begin=ft.Alignment.CENTER_LEFT, end=ft.Alignment.CENTER_RIGHT, colors=RISK_GRADIENT),
-        )
-        meter = ft.Column(
-            [
-                ft.Stack([track, self.marker], width=SCALE_WIDTH, height=MARKER),
-                ft.Row(
-                    [text(t("scale.safe"), size=12, color=FAINT), text(t("scale.extreme"), size=12, color=FAINT)],
-                    width=SCALE_WIDTH,
-                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                ),
-            ],
-            spacing=8,
-            tight=True,
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-        )
         self.humidity, self.wind, self.clouds = (
-            text("–", size=16, weight=ft.FontWeight.W_600, style=ft.TextStyle(height=1.3)) for _ in range(3)
+            # Georgian units are longer ("კმ/სთ"), so the numbers step down to stay on one line
+            display("–", size=26 if app.lang == "en" else 20, weight=ft.FontWeight.W_600) for _ in range(3)
         )
         self.wind_label = metric_label(t("weather.wind"))
         self.updated = text("", size=12.5, color=FAINT)
-
-        gap = lambda h: ft.Container(height=h)  # noqa: E731
-        weather = ft.Column(
-            [
-                location,
-                gap(4),
-                ft.Row(
-                    [self.degrees, self.picture],
-                    alignment=ft.MainAxisAlignment.CENTER,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    spacing=16,
-                ),
-                gap(6),
-                self.heat_pill,
-                gap(8),
-                self.feels,
-                gap(20),
-                meter,
-                gap(20),
-                ft.Row(
-                    [
-                        metric(ft.CupertinoIcons.DROP, t("weather.humidity"), self.humidity, "#2563EB", "#DBEAFE"),
-                        metric(ft.CupertinoIcons.WIND, self.wind_label, self.wind, "#0D9488", "#CCFBF1"),
-                        metric(ft.CupertinoIcons.CLOUD, t("weather.clouds"), self.clouds, "#475569", "#E2E8F0"),
-                    ],
-                    spacing=10,
-                    vertical_alignment=ft.CrossAxisAlignment.START,
-                ),
-                gap(10),
-                self.updated,
-            ],
-            spacing=0,
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-        )
-        self.control = ft.Container(
-            weather,
-            border_radius=24,
-            padding=ft.Padding.only(left=12, right=12, top=10, bottom=14),
-            gradient=ft.LinearGradient(
-                begin=ft.Alignment.TOP_CENTER, end=ft.Alignment.BOTTOM_CENTER, colors=["#DDEBF9", "#EEF5FC"],
+        stats = ft.Container(
+            ft.Row(
+                [
+                    metric(ft.CupertinoIcons.DROP, t("weather.humidity"), self.humidity, "#2563EB"),
+                    metric(ft.CupertinoIcons.WIND, self.wind_label, self.wind, "#0D9488"),
+                    metric(ft.CupertinoIcons.CLOUD, t("weather.clouds"), self.clouds, "#475569"),
+                ],
+                spacing=0,
+                vertical_alignment=ft.CrossAxisAlignment.START,
             ),
+            bgcolor=PANEL,
+            border_radius=10,
+            padding=ft.Padding.symmetric(horizontal=4, vertical=10),
+        )
+        # The time of the reading sits under the picture, so it costs no extra line
+        picture = ft.Column(
+            [self.picture, ft.Row([ft.Icon(ft.CupertinoIcons.ARROW_CLOCKWISE, color=FAINT, size=12), self.updated],
+                                  spacing=3, tight=True)],
+            spacing=2, tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+        top = ft.Row(
+            [
+                ft.Container(self.degrees, width=88),
+                ft.Container(sign.control, expand=True, alignment=ft.Alignment.CENTER),
+                picture,
+            ],
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=4,
+        )
+        # Placed in the Home card by Views, above the fire cases
+        self.content = ft.Column(
+            [
+                top,
+                ft.Row([self.feels, self.heat_pill], spacing=10, wrap=True, run_spacing=6,
+                       vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                sign.advice,
+                stats,
+            ],
+            spacing=10,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         )
 
     def render(self):
         app, t, w = self.app, self.app.t, self.app.weather
-        self.city.value = app.city_name()
         self.feels.spans = []
         if app.weather_status == "error":
             self.feels.value = t("weather.error")
@@ -923,10 +1126,7 @@ class WeatherPanel:
         self.heat_pill.content.controls[0].color = RISK_COLORS[risk["level"]]
         self.heat_pill.bgcolor = HEAT_TINTS[risk["level"]]
         self.heat_pill.visible = True
-        self.marker.left = min(max(scale_position(risk["hi_f"]) * SCALE_WIDTH - MARKER / 2, 0), SCALE_WIDTH - MARKER)
-        self.marker.visible = True
-        self.marker.bgcolor = RISK_THUMB[risk["level"]]
-        self.picture.content = weather_picture(w)
+        self.picture.content = image("weather/" + weather_icon_name(w), 76)
         self.humidity.value = f"{w['relative_humidity_2m']}%"
         self.wind.value = t("weather.wind_value", speed=f"{w['wind_speed_10m']:.0f}")
         self.wind_label.value = t("weather.wind_from", dir=app.compass(w["wind_direction_10m"]))
@@ -934,7 +1134,7 @@ class WeatherPanel:
         if app.weather_status == "loading":
             self.updated.value = t("weather.updating")
         else:
-            self.updated.value = t("weather.updated", time=w["time"][-5:])
+            self.updated.value = w["time"][-5:]
 
 
 def shortcut(badge: ft.Container, heading: ft.Text, detail: ft.Text, on_click) -> ft.Container:
@@ -956,53 +1156,21 @@ def shortcut(badge: ft.Container, heading: ft.Text, detail: ft.Text, on_click) -
 
 
 class Shortcuts:
-    """The two cards under the weather that lead to the other screens."""
+    """Home: the card that leads to Fires Happening."""
 
     def __init__(self, app: App):
         self.app = app
-        self.shield = ft.Icon(ft.CupertinoIcons.SHIELD, color=FOREST, size=21)
-        self.danger_badge = icon_badge(self.shield, size=40)
-        self.danger_title = text("", size=15, weight=ft.FontWeight.W_600)
-        self.danger_detail = text("", size=13, color=MUTED)
         self.fires_icon = ft.Icon(ft.CupertinoIcons.MAP, color=FOREST, size=21)
-        self.fires_badge = icon_badge(self.fires_icon, size=40)
-        self.fires_title = text("", size=15, weight=ft.FontWeight.W_600)
-        self.control = ft.Column(
-            [
-                shortcut(self.danger_badge, self.danger_title, self.danger_detail, lambda e: app.go_to(FIRE_SPREAD)),
-                shortcut(
-                    self.fires_badge, self.fires_title,
-                    text(app.t("home.fires_detail", days=FIRE_DAYS), size=13, color=MUTED),
-                    lambda e: app.go_to(FIRES_HAPPENING),
-                ),
-            ],
-            spacing=12,
-            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        self.fires_badge = icon_badge(self.fires_icon, size=42)
+        self.fires_title = text("", size=16, weight=ft.FontWeight.W_600)
+        self.control = shortcut(
+            self.fires_badge, self.fires_title,
+            text(app.t("home.fires_detail", days=FIRE_DAYS), size=14, color=MUTED),
+            lambda e: app.go_to(FIRES_HAPPENING),
         )
 
     def render(self):
         app, t = self.app, self.app.t
-        status = app.prediction_status
-        self.danger_title.spans = []
-        if status == "error":
-            self.danger_title.value = t("home.danger_unavailable")
-            self.danger_detail.value = t("home.danger_retry")
-            self.shield.color, self.danger_badge.bgcolor = MUTED, PANEL
-        elif status == "ready" and app.prediction:
-            level = app.prediction["fwi"].danger
-            self.danger_title.value = ""
-            self.danger_title.spans = rich(
-                t("home.danger_today", level=t(f"danger.{level}")), bold_color=DANGER_COLORS[level][0]
-            )
-            self.danger_detail.value = t(f"advice.{level}")
-            self.shield.color, self.danger_badge.bgcolor = DANGER_COLORS[level]
-        else:
-            self.danger_title.value = (
-                t("home.danger_loading_in", city=app.city_name()) if app.prediction else t("home.danger_loading")
-            )
-            self.danger_detail.value = t("home.danger_hint")
-            self.shield.color, self.danger_badge.bgcolor = MUTED, PANEL
-
         fires = app.fires
         if fires["status"] in ("nasa_error", "lookup_error"):
             self.fires_title.value = t("home.fires_unavailable")
@@ -1020,34 +1188,16 @@ class Shortcuts:
             self.fires_icon.color, self.fires_badge.bgcolor = FOREST, MINT
 
 
-def check_location_button(app: App) -> ft.Container:
-    """Full-width primary pill that opens the location search."""
-    return ft.Container(
-        on_click=lambda e: app.page.show_dialog(location_sheet(app)),
-        ink=True,
-        bgcolor=FOREST,
-        border_radius=999,
-        height=52,
-        shadow=SHADOW,
-        content=ft.Row(
-            [
-                ft.Icon(ft.Icons.PARK, color=CARD, size=21),
-                text(app.t("home.check_location"), size=16, color=CARD, weight=ft.FontWeight.W_600),
-            ],
-            alignment=ft.MainAxisAlignment.CENTER,
-            spacing=10,
-        ),
-    )
-
-
 def heat_calculator(app: App) -> ft.Control:
     t = app.t
     temp_field = input_field(t("calc.temperature"), "35", "°C", expand=True, keyboard_type=ft.KeyboardType.NUMBER)
     rh_field = input_field(t("calc.humidity"), "60", "%", expand=True, keyboard_type=ft.KeyboardType.NUMBER)
     # hidden until there's something to show, so the card has no empty space at the bottom
     message = text("", size=14, color=FLAME, visible=False)
-    result = text("", size=24, weight=ft.FontWeight.W_600, visible=False)
-    level = text("", size=15, weight=ft.FontWeight.W_500, visible=False)
+    result = display("", size=30 if app.lang == "en" else 22, visible=False)
+    level_label = text("", size=16, weight=ft.FontWeight.W_600)
+    level = pill(level_label, FOREST, MINT, ft.CupertinoIcons.THERMOMETER)
+    level.visible = False
 
     def on_check(e):
         try:
@@ -1059,26 +1209,27 @@ def heat_calculator(app: App) -> ft.Control:
             return
         message.visible = False
         result.visible = level.visible = True
-        result.value = f"{risk['hi_c']:.0f}°C  /  {risk['hi_f']:.0f}°F"
-        level.value = t(f"risk.{risk['level']}")
-        level.color = RISK_COLORS[risk["level"]]
+        result.value = t("calc.result", c=f"{risk['hi_c']:.0f}", f=f"{risk['hi_f']:.0f}")
+        level_label.value = t(f"risk.{risk['level']}")
+        level_label.color = level.content.controls[0].color = RISK_COLORS[risk["level"]]
+        level.bgcolor = HEAT_TINTS[risk["level"]]
         app.page.update()
 
     return card(ft.Column(
         [
-            section_title(t("calc.title")),
+            section_header(ft.CupertinoIcons.THERMOMETER, t("calc.title"), "#C2410C", "#FFEDD5"),
             intro(t("calc.intro")),
-            ft.Container(height=8),
+            ft.Container(height=6),
             ft.Row([temp_field, rh_field], spacing=12),
             ft.Container(height=4),
-            ft.Row([primary_button(t("calc.check"), on_check)], alignment=ft.MainAxisAlignment.CENTER),
+            primary_button(t("calc.check"), on_check, icon=ft.CupertinoIcons.CHECKMARK_ALT),
             message,
             result,
-            level,
+            ft.Row([level], alignment=ft.MainAxisAlignment.CENTER),
         ],
-        spacing=8,
+        spacing=10,
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-    ), bgcolor="#FFF8EB", padding=ft.Padding.symmetric(horizontal=16, vertical=20))
+    ), padding=ft.Padding.symmetric(horizontal=18, vertical=20))
 
 
 # ---------------------------------------------------------------------------
@@ -1138,27 +1289,63 @@ def day_name(app: App, date: str, index: int, long: bool = False) -> str:
     return WEEKDAYS[app.lang]["long" if long else "short"][weekday]
 
 
-def forecast_day(app: App, index: int, day: dict) -> ft.Control:
-    """One day in the 7-day strip: weekday, the FWI as a big number coloured by its EFFIS
-    class, and the day's top temperature."""
+def week_row(app: App, index: int, day: dict) -> ft.Control:
+    """One day of the 7-day list, in date order. Today keeps its weekday and date and is marked
+    with a frame and a 'Today' tag. The danger is written as a word on its traffic-light colour;
+    the Fire Weather Index behind it is in the tooltip."""
+    t = app.t
     result = day["fwi"]
     color, tint = DANGER_COLORS[result.danger]
+    date = datetime.strptime(day["date"], "%Y-%m-%d")
+    is_today = index == 0
+    weekday = text(WEEKDAYS[app.lang]["short"][date.weekday()], size=17, weight=ft.FontWeight.W_700,
+                   text_align=ft.TextAlign.LEFT)
+    top_line = [weekday]
+    if is_today:
+        top_line.append(ft.Container(
+            text(t("when.today"), size=11.5, color=CARD, weight=ft.FontWeight.W_700),
+            bgcolor=BAND, border_radius=999, padding=ft.Padding.symmetric(horizontal=8, vertical=2),
+        ))
+    when = ft.Column(
+        [
+            ft.Row(top_line, spacing=6, tight=True),
+            text(f"{date.day} {MONTHS[app.lang][date.month - 1]}", size=13.5, color=MUTED, text_align=ft.TextAlign.LEFT),
+        ],
+        spacing=0, tight=True, width=94,
+    )
     top = day.get("tmax")
-    return ft.Container(
-        ft.Column(
+    temperature = ft.Column(
+        [
+            display(f"{to_unit(top, app.unit):.0f}°" if top is not None else "–", size=24, weight=ft.FontWeight.W_600),
+            text(t("week.max"), size=11.5, color=FAINT),
+        ],
+        spacing=0, tight=True, width=40, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+    danger = ft.Container(
+        ft.Row(
             [
-                text(day_name(app, day["date"], index), size=13.5, color=INK if index == 0 else MUTED,
-                     weight=ft.FontWeight.W_600 if index == 0 else ft.FontWeight.W_500),
-                ft.Container(image("weather/" + day_icon_name(day), 32), padding=ft.Padding.symmetric(vertical=2)),
-                text(f"{result.fwi:.0f}", size=26 if result.fwi < 99.5 else 20, color=color, weight=ft.FontWeight.W_700),
-                text(f"{to_unit(top, app.unit):.0f}°" if top is not None else "", size=14, color=MUTED),
+                ft.Container(width=10, height=10, border_radius=5, bgcolor=color),
+                ft.Container(
+                    text(t(f"danger.{result.danger}"), size=14.5 if app.lang == "en" else 13, color=color,
+                         weight=ft.FontWeight.W_700, text_align=ft.TextAlign.LEFT),
+                    expand=True,
+                ),
             ],
-            spacing=2,
-            tight=True,
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=6,
         ),
-        expand=True,
-        tooltip=f"{app.t(f'danger.{result.danger}')} · FWI {result.fwi:.1f}",
+        bgcolor=tint, border_radius=10, expand=True,
+        padding=ft.Padding.symmetric(horizontal=8, vertical=9),
+    )
+    return ft.Container(
+        ft.Row(
+            [when, image("weather/" + day_icon_name(day), 32), temperature, danger],
+            spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        bgcolor=MINT if is_today else None,
+        border=ft.Border.all(2, BAND) if is_today else None,
+        border_radius=12,
+        padding=ft.Padding.symmetric(horizontal=6, vertical=7),
+        tooltip=f"{t(f'danger.{result.danger}')} · FWI {result.fwi:.1f}",
     )
 
 
@@ -1184,28 +1371,16 @@ class PredictionView:
     def __init__(self, app: App):
         self.app = app
         t = app.t
-        self.intro = intro("")
-        self.flame = ft.Icon(ft.CupertinoIcons.FLAME, color=FOREST, size=22)
-        self.danger = text("", size=17, weight=ft.FontWeight.W_600)  # status while there's no level yet
-        self.status_row = ft.Row([self.flame, self.danger], alignment=ft.MainAxisAlignment.CENTER, spacing=8, wrap=True)
-        self.level_caption = text(t("risk.danger_label"), size=15, color=MUTED, weight=ft.FontWeight.W_500)
-        self.level_text = text("", size=28 if app.lang == "en" else 22, color=CARD, weight=ft.FontWeight.W_700)
-        self.level_pill = ft.Container(
-            ft.Row([ft.Icon(ft.CupertinoIcons.FLAME_FILL, color=CARD, size=28), self.level_text], spacing=10, tight=True),
-            border_radius=999,
-            padding=ft.Padding.symmetric(horizontal=28, vertical=12),
-        )
-        self.level_block = ft.Column(
-            [self.level_caption, self.level_pill], spacing=6, tight=True,
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER, visible=False,
-        )
+        self.dial = DangerDial(app, width=290)
         self.conditions = text("", size=13.5, color=MUTED)  # status line while there's no prediction
         self.explain = text("", size=16, color=INK, style=ft.TextStyle(height=1.35))
         # Four compact weather stats: icon, value, label
-        self.stat_values = [text("", size=18, weight=ft.FontWeight.W_700) for _ in range(4)]
+        self.stat_values = [display("", size=24 if app.lang == "en" else 19, weight=ft.FontWeight.W_600) for _ in range(4)]
         self.stat_labels = [text("", size=13 if app.lang == "en" else 12, color=MUTED) for _ in range(4)]
-        self.stat_icons = [ft.Icon(icon, color=INK, size=26) for icon in (
-            ft.CupertinoIcons.THERMOMETER, ft.CupertinoIcons.DROP, ft.CupertinoIcons.WIND, ft.CupertinoIcons.SUN_MAX,
+        # Coloured by what they are: warm air, water, moving air, sun or night
+        self.stat_icons = [ft.Icon(icon, color=color, size=26) for icon, color in (
+            (ft.CupertinoIcons.THERMOMETER, "#EA580C"), (ft.CupertinoIcons.DROP, "#2563EB"),
+            (ft.CupertinoIcons.WIND, "#0D9488"), (ft.CupertinoIcons.SUN_MAX, "#D97706"),
         )]
         self.stats = ft.Container(
             ft.Row(
@@ -1216,45 +1391,38 @@ class PredictionView:
                 ],
                 spacing=2,
             ),
-            bgcolor=ft.Colors.with_opacity(0.6, CARD),
-            border_radius=14,
+            bgcolor=PANEL,
+            border_radius=10,
             padding=ft.Padding.symmetric(horizontal=2, vertical=12),
             visible=False,
         )
-        self.fwi_line = text("", size=13, color=MUTED, weight=ft.FontWeight.W_500)
         # Next 7 days of fire danger, and the riskiest of them
-        self.week_row = ft.Row(spacing=4, alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
+        self.week_list = ft.Column(spacing=6, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         self.week_peak = text("", size=16, color=INK)
         self.peak_chip = ft.Container(
-            self.week_peak, border_radius=999, padding=ft.Padding.symmetric(horizontal=16, vertical=8),
+            self.week_peak, border_radius=14, padding=ft.Padding.symmetric(horizontal=14, vertical=10),
         )
         self.week_block = card(
             ft.Column(
                 [
-                    section_title(t("risk.week_title")),
-                    text(t("risk.week_about"), size=15, color=MUTED),
-                    ft.Container(height=10),
-                    self.week_row,
-                    ft.Container(height=12),
-                    self.peak_chip,
+                    section_header(ft.CupertinoIcons.CALENDAR, t("risk.week_title"), BAND, MINT),
+                    ft.Container(height=6),
+                    self.week_list,
+                    ft.Container(height=8),
+                    self.peak_chip,  # full width, so a long Georgian line wraps instead of running off
                 ],
-                spacing=2,
-                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=4,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             ),
-            padding=ft.Padding.symmetric(horizontal=10, vertical=16),
+            padding=ft.Padding.symmetric(horizontal=10, vertical=18),
             visible=False,
         )
-        self.sim_caption = text(t("risk.sim_caption"), size=12, color=FAINT)  # light footer note
-        self.panel = ft.Container(
-            bgcolor=MINT,
-            border_radius=16,
-            padding=ft.Padding.symmetric(horizontal=12, vertical=20),
+        self.panel = card(
+            padding=ft.Padding.symmetric(horizontal=12, vertical=22),
             content=ft.Column(
                 [
-                    self.status_row,
-                    self.level_block,
-                    self.fwi_line,
-                    ft.Container(height=8),
+                    self.dial.control,
+                    ft.Container(height=10),
                     self.conditions,
                     self.stats,
                     ft.Container(height=4),
@@ -1273,16 +1441,16 @@ class PredictionView:
         self.callout_detail = text("", size=13.5, color=MUTED)
         grid, self.cells = forest_grid(GRID_SIZE, GRID_SIZE, SAMPLE_CELL)
         self.legend = ft.Row(spacing=14, run_spacing=6, wrap=True, alignment=ft.MainAxisAlignment.CENTER)
-        self.predict_button = primary_button(t("predict.button"), self.predict)
+        self.predict_button = primary_button(t("predict.button"), self.start, color=FLAME, icon=ft.CupertinoIcons.FLAME_FILL)
         self.outcome = ft.Text("", size=14, color=INK, font_family=FONT, font_family_fallback=[GEORGIAN], text_align=ft.TextAlign.CENTER)
         self.detail = ft.Column(
             [
-                ft.Container(height=16),
-                self.case_title,
                 self.case_about,
-                ft.Container(height=4),
-                card(
-                    ft.Column(
+                ft.Container(height=2),
+                ft.Container(
+                    bgcolor=PANEL,
+                    border_radius=12,
+                    content=ft.Column(
                         [
                             self.callout,
                             self.callout_detail,
@@ -1292,29 +1460,52 @@ class PredictionView:
                         spacing=4,
                         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
-                    padding=ft.Padding.symmetric(horizontal=12, vertical=18),
+                    padding=ft.Padding.symmetric(horizontal=10, vertical=16),
                 ),
-                ft.Container(height=8),
-                ft.Row([self.predict_button], alignment=ft.MainAxisAlignment.CENTER),
+                ft.Container(height=2),
                 self.outcome,
+            ],
+            spacing=8,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        )
+        # The forest opens in its own window; the X appears once the fire has burned out
+        self.case_title.text_align = ft.TextAlign.LEFT
+        self.close_button = ft.IconButton(
+            ft.CupertinoIcons.XMARK, icon_color=INK, icon_size=22, tooltip=t("predict.close"),
+            visible=False, on_click=lambda e: app.page.pop_dialog(),
+        )
+        self.dialog = ft.AlertDialog(
+            modal=True,
+            bgcolor=CANVAS,
+            shape=ft.RoundedRectangleBorder(radius=18),
+            inset_padding=ft.Padding.symmetric(horizontal=12, vertical=24),
+            title_padding=ft.Padding.only(left=20, right=8, top=12, bottom=0),
+            content_padding=ft.Padding.only(left=16, right=16, top=8, bottom=18),
+            title=ft.Row(
+                [ft.Container(self.case_title, expand=True), self.close_button],
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            content=ft.Container(self.detail, width=360),  # sized to its content, no empty space below
+        )
+        self.control = ft.Column(
+            [title(t("risk.title"), app.lang), self.panel],
+            spacing=16,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        )
+        # In the Home card, under the weather: heat alone, glass, flammable litter, then the button
+        self.scenarios = ft.Column(
+            [
+                ft.Divider(height=8, color=LINE),
+                section_header(ft.CupertinoIcons.FLAME, t("home.danger_hint"), FLAME, FLAME_TINT),
+                ft.Container(height=2),
+                self.cards,
+                ft.Container(height=4),
+                self.predict_button,
             ],
             spacing=8,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             visible=False,
-        )
-        self.control = ft.Column(
-            [
-                title(t("risk.title"), app.lang),
-                self.intro,
-                ft.Container(height=8),
-                self.panel,
-                ft.Container(self.week_block, margin=ft.Margin.only(top=6)),
-                ft.Container(self.sim_caption, margin=ft.Margin.only(top=14, bottom=4)),
-                self.cards,
-                self.detail,
-            ],
-            spacing=8,
-            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         )
 
     def select(self, key: str):
@@ -1323,6 +1514,16 @@ class PredictionView:
         self.app.selected_case = key
         self.render()
         self.app.page.update()
+
+    async def start(self, e):
+        """Open the forest window and run the simulation in it."""
+        if self.app.animating:
+            return
+        self.close_button.visible = False
+        self.outcome.spans = []
+        self.outcome.value, self.outcome.color = self.app.t("predict.getting"), MUTED
+        self.app.page.show_dialog(self.dialog)
+        await self.predict(e)
 
     async def predict(self, e):
         """Fetch the current weather, then light a fire in the selected forest and let it spread."""
@@ -1340,6 +1541,7 @@ class PredictionView:
         if app.weather_status == "error" or not app.prediction:
             app.animating = False
             app.views.prediction.render(message=t("predict.offline"))
+            self.close_button.visible = True
             app.page.update()
             return
 
@@ -1361,28 +1563,24 @@ class PredictionView:
         app.fire_run = {"case": key, "grid": grid, "burned": total - count_trees(grid), "total": total, "wind": p["wind"]}
         app.animating = False
         app.views.prediction.render()
+        self.close_button.visible = True  # the fire is out: let them close the window
         app.page.update()
 
     def render(self, message: str | None = None):
         app, t = self.app, self.app.t
-        city = app.city_name()
-        self.intro.value = t("risk.intro", city=city, city_of=georgian_genitive(city))
-        self.panel.bgcolor, self.flame.color = MINT, FOREST
-        self.status_row.visible, self.level_block.visible = True, False
-        self.fwi_line.value = ""
+        self.scenarios.visible = bool(app.prediction)
         self.stats.visible, self.conditions.visible = False, True
         self.predict_button.disabled = app.animating
         self.predict_button.content = t("predict.running") if app.animating else t("predict.button")
 
         self.explain.value = ""
+        tint_by_danger(self.panel, None)
         if app.prediction_status == "error" and not app.prediction:
-            self.panel.bgcolor, self.flame.color = PANEL, MUTED
-            self.danger.value, self.danger.color = t("risk.unavailable"), MUTED
+            self.dial.render(None, "error")
             self.conditions.value = t("risk.no_weather")
             return
         if not app.prediction:
-            self.panel.bgcolor, self.flame.color = PANEL, MUTED
-            self.danger.value, self.danger.color = t("risk.working"), INK
+            self.dial.render(None, "waiting")
             self.conditions.value = t("risk.simulating", runs=PREDICTION_RUNS)
             return
 
@@ -1390,8 +1588,7 @@ class PredictionView:
         week = app.prediction["week"]
         level = today.danger
         color, tint = DANGER_COLORS[level]
-        self.fwi_line.value = t("risk.fwi_line", value=f"{today.fwi:.1f}")
-        self.week_row.controls = [forecast_day(app, i, d) for i, d in enumerate(week)]
+        self.week_list.controls = [week_row(app, i, d) for i, d in enumerate(week)]
         peak_index = max(range(len(week)), key=lambda i: week[i]["fwi"].fwi)
         peak = week[peak_index]["fwi"]
         self.week_peak.value = ""
@@ -1408,25 +1605,24 @@ class PredictionView:
             light = "overcast"
         else:
             light = "sun"
-        self.panel.bgcolor, self.flame.color = tint, color
-        if app.prediction_status == "running":
-            self.danger.value, self.danger.color = t("risk.working"), INK
-        else:
-            self.status_row.visible, self.level_block.visible = False, True
-            self.level_text.value = t(f"danger.{level}")
-            self.level_pill.bgcolor = color
+        self.dial.render(today.fwi, "ready")
+        tint_by_danger(self.panel, level)
         self.conditions.visible, self.stats.visible = False, True
         values = [
             f"{to_unit(w['temperature_2m'], app.unit):.0f}°{app.unit}",
             f"{w['relative_humidity_2m']}%",
-            t("weather.wind_value", speed=f"{w['wind_speed_10m']:.0f}"),
+            # Georgian "კმ/სთ" doesn't fit the narrow column, so its unit moves to the label
+            t("weather.wind_value", speed=f"{w['wind_speed_10m']:.0f}") if app.lang == "en" else f"{w['wind_speed_10m']:.0f}",
             f"{p['sun'] * 100:.0f}%" if light == "sun" else "–",
         ]
-        labels = [t("risk.stat_air"), t("weather.humidity"), t("weather.wind"), t(f"risk.stat_{light}")]
+        wind_label = t("weather.wind") if app.lang == "en" else t("risk.stat_wind_unit")
+        labels = [t("risk.stat_air"), t("weather.humidity"), wind_label, t(f"risk.stat_{light}")]
         for value_text, label_text, value, label in zip(self.stat_values, self.stat_labels, values, labels):
             value_text.value, label_text.value = value, label
-        self.stat_icons[3].icon = {
-            "sun": ft.CupertinoIcons.SUN_MAX, "overcast": ft.CupertinoIcons.CLOUD, "night": ft.CupertinoIcons.MOON,
+        self.stat_icons[3].icon, self.stat_icons[3].color = {
+            "sun": (ft.CupertinoIcons.SUN_MAX, "#D97706"),
+            "overcast": (ft.CupertinoIcons.CLOUD, "#475569"),
+            "night": (ft.CupertinoIcons.MOON, "#4F46E5"),
         }[light]
         self.explain.value = t(f"risk.explain.{light}", toward=t(f"toward.{p['wind']}"))
 
@@ -1435,7 +1631,6 @@ class PredictionView:
             scenario_card(app, r, r["key"] == app.selected_case, lambda e, k=r["key"]: self.select(k)) for r in results
         ]
         result = next(r for r in results if r["key"] == app.selected_case)
-        self.detail.visible = True
         self.case_title.value = t(f"case.{result['key']}")
         self.case_about.value = t(f"case.{result['key']}.about")
         self.legend.controls = forest_legend(app, result["key"])
@@ -1927,6 +2122,29 @@ class FiresView:
 # ---------------------------------------------------------------------------
 
 
+EDGE = 18  # height of the soft, blurred band at the top and bottom of every screen
+
+
+def edge_blur() -> list[ft.Control]:
+    """Two thin bands that blur and fade the content as it scrolls under the header and above the
+    tab bar. They let touches through to the screen below."""
+    def band(top: bool) -> ft.Control:
+        fade = [CANVAS, ft.Colors.with_opacity(0.0, CANVAS)]
+        return ft.TransparentPointer(
+            ft.Container(
+                height=EDGE,
+                blur=ft.Blur(3, 3),
+                gradient=ft.LinearGradient(
+                    begin=ft.Alignment.TOP_CENTER if top else ft.Alignment.BOTTOM_CENTER,
+                    end=ft.Alignment.BOTTOM_CENTER if top else ft.Alignment.TOP_CENTER,
+                    colors=fade,
+                ),
+            ),
+            left=0, right=0, top=0 if top else None, bottom=None if top else 0,
+        )
+    return [band(True), band(False)]
+
+
 def screen(*sections: ft.Control, footer: ft.Control | None = None) -> ft.Container:
     """Pad sections, separate them with space and a hairline, and let the screen scroll on its own.
 
@@ -1935,15 +2153,16 @@ def screen(*sections: ft.Control, footer: ft.Control | None = None) -> ft.Contai
     controls = []
     for section in sections:
         if controls:
-            controls.append(ft.Divider(height=56, color=LINE))
+            controls.append(ft.Container(height=16))
         controls.append(section)
     scrolling = ft.Container(
-        expand=True,
+        left=0, top=0, right=0, bottom=0,
         content=ft.Column(controls, scroll=ft.ScrollMode.AUTO, spacing=0, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
-        padding=ft.Padding.only(left=PAGE_PADDING, right=PAGE_PADDING, top=8, bottom=32 if footer is None else 16),
+        padding=ft.Padding.only(left=PAGE_PADDING, right=PAGE_PADDING, top=16, bottom=32 if footer is None else 16),
     )
+    scrolling = ft.Stack([scrolling, *edge_blur()], expand=True)
     if footer is None:
-        return scrolling
+        return ft.Container(scrolling, expand=True)
     pinned = ft.Container(footer, padding=ft.Padding.only(left=PAGE_PADDING, right=PAGE_PADDING, top=12, bottom=20))
     return ft.Container(expand=True, content=ft.Column([scrolling, pinned], spacing=0))
 
@@ -1959,31 +2178,248 @@ def test_tag(app: App) -> ft.Control:
     )
 
 
-def top_bar(app: App) -> ft.Control:
-    return ft.Container(
-        height=56,
-        padding=ft.Padding.only(left=PAGE_PADDING, right=8),
-        bgcolor=CANVAS,
-        border=ft.Border.only(bottom=ft.BorderSide(1, LINE)),
-        content=ft.Row(
+# ---------------------------------------------------------------------------
+# Fire danger sign: the half-circle dial from forest ranger stations
+# ---------------------------------------------------------------------------
+
+# One segment per EFFIS danger class, left to right: green, green, yellow, red, darker red, darkest red
+DIAL_SEGMENTS = [
+    ("Very low", "#2E9E5B"),
+    ("Low", "#8CC63F"),
+    ("Moderate", "#F2C230"),
+    ("High", "#EE7B30"),
+    ("Very high", "#D63A2F"),
+    ("Extreme", "#7A1C1C"),
+]
+# FWI at the start of each class, and an upper end for the last one, so the needle can sit
+# inside its segment in proportion to the actual value
+DIAL_BOUNDS = [0.0, 5.2, 11.2, 21.3, 38.0, 50.0, 80.0]
+
+
+def tint_by_danger(box: ft.Container, level: str | None):
+    """Give a card the soft colour of a danger level (white while there is none)."""
+    if level is None:
+        box.bgcolor, box.border = CARD, ft.Border.all(1, LINE)
+    else:
+        color, tint = DANGER_COLORS[level]
+        box.bgcolor, box.border = tint, ft.Border.all(1.5, ft.Colors.with_opacity(0.45, color))
+
+
+def dial_position(fwi_value: float) -> float:
+    """Where the needle points, 0 (far left) to 1 (far right), for an FWI value."""
+    for i in range(len(DIAL_SEGMENTS)):
+        low, high = DIAL_BOUNDS[i], DIAL_BOUNDS[i + 1]
+        if fwi_value < high or i == len(DIAL_SEGMENTS) - 1:
+            fraction = min(max((fwi_value - low) / (high - low), 0.0), 1.0)
+            return (i + fraction) / len(DIAL_SEGMENTS)
+    return 1.0
+
+
+class DangerDial:
+    """'Fire danger today' sign: six coloured segments in a half circle and a needle on today's
+    level, with the level written large underneath. When the danger first loads, the needle
+    sweeps up from the left, the way a ranger sets the sign in the morning."""
+
+    def __init__(self, app: "App", width: int = 280, show_index: bool = True, compact: bool = False):
+        self.app = app
+        t = app.t
+        self.show_index = show_index  # "Fire Weather Index 12.3 · EFFIS" under the level
+        self.compact = compact  # small version for the Home card: short caption, no end labels
+        self.width = width
+        self.stroke = round(width * 0.11)
+        self.radius = (width - self.stroke) / 2
+        self.cx = width / 2
+        self.cy = self.radius + self.stroke / 2 + 2
+        self.hub = max(6.0, width * 0.046)  # the needle's round centre
+        self.height = round(self.cy + self.hub + 3)
+        self.position = 0.0
+        self.swept = False
+        gap = 0.035  # radians between segments
+        step = math.pi / len(DIAL_SEGMENTS)
+        self.segments = [
+            cv.Arc(
+                self.cx - self.radius, self.cy - self.radius, 2 * self.radius, 2 * self.radius,
+                start_angle=math.pi + i * step + gap / 2, sweep_angle=step - gap,
+                paint=ft.Paint(color=color, style=ft.PaintingStyle.STROKE, stroke_width=self.stroke),
+            )
+            for i, (_, color) in enumerate(DIAL_SEGMENTS)
+        ]
+        self.canvas = cv.Canvas(self.segments + self._needle(0.0), width=width, height=self.height)
+        self.caption = text(t("risk.danger_label"), size=16, color=MUTED, weight=ft.FontWeight.W_500)
+        self.level = display("…", size=44 if app.lang == "en" else 30, color=FAINT, style=ft.TextStyle(height=1.05))
+        self.fwi_line = text("", size=13.5, color=MUTED)
+        ends = ft.Row(
+            [text(t("danger.Very low"), size=12.5, color=FAINT), text(t("danger.Extreme"), size=12.5, color=FAINT)],
+            width=width, alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+        )
+        if compact:
+            self.caption = text(t("home.danger_short"), size=12.5, color=MUTED, weight=ft.FontWeight.W_500)
+            self.level = display("…", size=21 if app.lang == "en" else 15, color=FAINT)
+            self.control = ft.Column(
+                [self.caption, ft.Container(height=2), self.canvas, self.level],
+                spacing=0,
+                tight=True,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+            return
+        self.control = ft.Column(
+            [self.caption, ft.Container(height=6), self.canvas, ends, self.level, self.fwi_line],
+            spacing=2,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+
+    def _needle(self, position: float) -> list:
+        angle = math.pi + position * math.pi
+        length = self.radius - self.stroke * 0.15
+        tip = (self.cx + length * math.cos(angle), self.cy + length * math.sin(angle))
+        return [
+            cv.Line(self.cx, self.cy, *tip, paint=ft.Paint(
+                color=INK, stroke_width=max(3.0, self.width * 0.021), stroke_cap=ft.StrokeCap.ROUND)),
+            cv.Circle(self.cx, self.cy, self.hub, paint=ft.Paint(color=INK)),
+            cv.Circle(self.cx, self.cy, self.hub * 0.4, paint=ft.Paint(color=CARD)),
+        ]
+
+    def _point(self, position: float):
+        self.position = position
+        self.canvas.shapes = self.segments + self._needle(position)
+
+    def render(self, fwi_value: float | None, status: str):
+        """Draw the current state. status: 'ready', 'error' or anything else for 'still working'."""
+        t = self.app.t
+        if status == "ready" and fwi_value is not None:
+            level = fwi.danger_class(fwi_value)
+            self.level.value, self.level.color = t(f"danger.{level}"), DANGER_COLORS[level][0]
+            self.fwi_line.value = t("risk.fwi_line", value=f"{fwi_value:.1f}")
+            self.fwi_line.visible = self.show_index
+            target = dial_position(fwi_value)
+            if self.swept:
+                self._point(target)
+            else:
+                self.swept = True
+                self.app.page.run_task(self.sweep, target)
+        else:
+            self.level.value = t("risk.unavailable") if status == "error" else "…"
+            self.level.color = FAINT
+            self.fwi_line.value = t("home.danger_retry") if status == "error" else t("home.danger_loading")
+            self.fwi_line.visible = True
+            self._point(0.0)
+
+    async def sweep(self, target: float):
+        start = self.position
+        steps = 16
+        for i in range(1, steps + 1):
+            eased = 1 - (1 - i / steps) ** 3  # ease out: fast start, gentle stop
+            self._point(start + (target - start) * eased)
+            self.app.page.update()
+            await asyncio.sleep(0.035)
+
+
+class Header:
+    """Green band across the top: logo, settings and the place the app is showing."""
+
+    def __init__(self, app: "App"):
+        self.app = app
+        t = app.t
+        self.city = text("", size=16, color=CARD, weight=ft.FontWeight.W_600)
+        cities = [
+            ft.PopupMenuItem(
+                content=text(app.city_name(name), size=15, text_align=ft.TextAlign.LEFT),
+                on_click=lambda e, c=(name, lat, lon): app.pick_place(c[0], None, c[1], c[2]),
+            )
+            for name, lat, lon, _ in GEORGIAN_CITIES
+        ]
+        search = ft.PopupMenuItem(
+            content=ft.Row(
+                [ft.Icon(ft.CupertinoIcons.SEARCH, color=FOREST, size=18),
+                 text(t("location.search_other"), size=15, color=FOREST, weight=ft.FontWeight.W_600)],
+                spacing=8,
+            ),
+            on_click=lambda e: app.page.show_dialog(location_sheet(app)),
+        )
+        location = ft.PopupMenuButton(
+            tooltip=t("weather.change_location"),
+            menu_position=ft.PopupMenuPosition.UNDER,
+            content=ft.Container(
+                ft.Row(
+                    [ft.Icon(ft.CupertinoIcons.MAP_PIN, color=CARD, size=18), self.city,
+                     ft.Icon(ft.CupertinoIcons.CHEVRON_DOWN, color=CARD, size=14)],
+                    spacing=6,
+                    tight=True,
+                ),
+                bgcolor=ft.Colors.with_opacity(0.14, CARD),
+                border_radius=999,
+                padding=ft.Padding.symmetric(horizontal=14, vertical=8),
+            ),
+            items=cities + [ft.PopupMenuItem(), search],
+        )
+        logo = ft.Image(src="/brand/heat_seeker_mark.png", width=40, height=26, fit=ft.BoxFit.CONTAIN,
+                        color=CARD, color_blend_mode=ft.BlendMode.SRC_IN)
+        top = ft.Row(
             [
                 ft.Row(
-                    [
-                        image("brand/heat_seeker_mark.png", 37, 24),
-                        text("Heat-Seeker", size=17, weight=ft.FontWeight.W_600),
-                        test_tag(app) if Testing.TESTING else ft.Container(),
-                    ],
+                    [logo, display("Heat-Seeker", size=25, color=CARD), test_tag(app) if Testing.TESTING else ft.Container()],
                     spacing=8,
                     tight=True,
                 ),
                 ft.IconButton(
-                    ft.CupertinoIcons.GEAR_ALT, icon_color=MUTED, icon_size=22, tooltip=app.t("settings"),
+                    ft.CupertinoIcons.GEAR_ALT, icon_color=CARD, icon_size=24, tooltip=t("settings"),
                     on_click=lambda e: app.page.show_dialog(settings_sheet(app)),
                 ),
             ],
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-        ),
-    )
+        )
+        self.control = ft.Container(
+            bgcolor=BAND,
+            content=ft.SafeArea(
+                ft.Container(
+                    ft.Column([top, ft.Row([location], spacing=0)], spacing=4, tight=True),
+                    padding=ft.Padding.only(left=PAGE_PADDING, right=8, top=6, bottom=14),
+                ),
+                avoid_intrusions_bottom=False,
+            ),
+        )
+
+    def render(self):
+        self.city.value = self.app.city_name()
+
+
+class DangerSign:
+    """Home: the small fire danger dial in the weather card, between the temperature and the
+    picture, and today's advice on a strip in the danger colour. Both open Fire Risk."""
+
+    def __init__(self, app: "App"):
+        self.app = app
+        self.dial = DangerDial(app, width=124, show_index=False, compact=True)
+        self.control = ft.Container(
+            self.dial.control,
+            on_click=lambda e: app.go_to(FIRE_SPREAD),
+            border_radius=12,
+            padding=ft.Padding.symmetric(horizontal=2, vertical=2),
+        )
+        self.flame = ft.Icon(ft.CupertinoIcons.FLAME_FILL, size=18, color=FOREST)
+        self.advice_text = text("", size=15, color=INK, weight=ft.FontWeight.W_500, text_align=ft.TextAlign.LEFT)
+        self.advice = ft.Container(
+            ft.Row([self.flame, ft.Container(self.advice_text, expand=True),
+                    ft.Icon(ft.CupertinoIcons.CHEVRON_RIGHT, size=14, color=FAINT)], spacing=8),
+            on_click=lambda e: app.go_to(FIRE_SPREAD),
+            border_radius=10,
+            padding=ft.Padding.symmetric(horizontal=12, vertical=9),
+            visible=False,
+        )
+
+    def render(self):
+        app, t = self.app, self.app.t
+        status = app.prediction_status
+        if status == "ready" and app.prediction:
+            today = app.prediction["fwi"]
+            color, tint = DANGER_COLORS[today.danger]
+            self.dial.render(today.fwi, "ready")
+            self.advice_text.value = t(f"advice.{today.danger}")
+            self.flame.color, self.advice.bgcolor, self.advice.visible = color, tint, True
+        else:
+            self.dial.render(None, "error" if status == "error" else "waiting")
+            self.advice.visible = False
 
 
 class BottomNav:
@@ -2032,12 +2468,12 @@ class BottomNav:
         for i, (outlined, filled, _) in enumerate(self.ITEMS):
             active = i == index
             self.icons[i].icon = filled if active else outlined
-            self.icons[i].color = FOREST if active else FAINT
+            self.icons[i].color = BAND if active else FAINT
             self.pills[i].bgcolor = MINT if active else None
-            self.lines[i].bgcolor = FOREST if active else None
+            self.lines[i].bgcolor = BAND if active else None
             weight = ft.FontWeight.W_600 if active else ft.FontWeight.W_500
             self.labels[i].weight, self.labels[i].font_family = weight, font_for(weight)
-            self.labels[i].color = FOREST if active else MUTED
+            self.labels[i].color = BAND if active else MUTED
 
 
 class Views:
@@ -2045,45 +2481,59 @@ class Views:
 
     def __init__(self, app: App):
         self.app = app
-        self.weather = WeatherPanel(app)
+        self.header = Header(app)
+        self.sign = DangerSign(app)
+        self.weather = WeatherPanel(app, self.sign)
         self.shortcuts = Shortcuts(app)
         self.prediction = PredictionView(app)
         self.fires = FiresView(app)
         self.nav = BottomNav(app)
 
+        # One card for today: temperature, fire danger, picture, conditions and the fire cases
+        today = card(
+            ft.Column(
+                [self.weather.content, self.prediction.scenarios],
+                spacing=14,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            ),
+            padding=ft.Padding.only(left=16, right=12, top=14, bottom=16),
+        )
         home = ft.Column(
-            [
-                self.weather.control,
-                ft.Container(height=24),
-                self.shortcuts.control,
-            ],
-            spacing=0,
+            [today, self.prediction.week_block, self.shortcuts.control],
+            spacing=16,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         )
         self.screens = [
-            screen(home, heat_calculator(app), footer=check_location_button(app)),
-            screen(self.prediction.control),
+            screen(home),
+            screen(self.prediction.control, heat_calculator(app)),
             screen(self.fires.control),
         ]
         # On phones, keep the header below the status bar (clock, battery, notifications) and the
         # tab bar above the gesture/navigation bar. Their backgrounds still run behind those bars,
         # so there's no stray strip of another colour. On the PC the insets are zero.
-        header = ft.Container(
-            ft.SafeArea(top_bar(app), avoid_intrusions_bottom=False),
-            bgcolor=CANVAS,
-        )
         tabs = ft.Container(
             ft.SafeArea(self.nav.control, avoid_intrusions_top=False),
             bgcolor=CARD,
         )
-        self.root = ft.Column([header, *self.screens, tabs], expand=True, spacing=0)
+        # Switching tabs cross-fades the screens, a quick and quiet movement
+        self.switcher = ft.AnimatedSwitcher(
+            self.screens[0],
+            transition=ft.AnimatedSwitcherTransition.FADE,
+            duration=220,
+            reverse_duration=160,
+            switch_in_curve=ft.AnimationCurve.EASE_OUT,
+            switch_out_curve=ft.AnimationCurve.EASE_IN,
+            expand=True,
+        )
+        self.root = ft.Column([self.header.control, self.switcher, tabs], expand=True, spacing=0)
 
     def show_screen(self, index: int):
         self.nav.select(index)
-        for i, s in enumerate(self.screens):
-            s.visible = i == index
+        self.switcher.content = self.screens[index]
 
     def render_all(self):
+        self.header.render()
+        self.sign.render()
         self.weather.render()
         self.shortcuts.render()
         self.prediction.render()
@@ -2173,7 +2623,11 @@ def location_sheet(app: App) -> ft.BottomSheet:
                 [
                     title(t("location.title"), app.lang),
                     intro(t("location.intro")),
-                    search,
+                    ft.Row(
+                        [ft.Container(search, expand=True),
+                         primary_button(t("location.search_button"), on_search, icon=ft.CupertinoIcons.SEARCH)],
+                        spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
                     message,
                     results,
                 ],
@@ -2196,6 +2650,32 @@ def settings_sheet(app: App) -> ft.BottomSheet:
         lambda e: app.set_unit(e.control.selected[0]), width=300,
     )
     heading = lambda key: text(t(key), size=13, color=MUTED, weight=ft.FontWeight.W_500)  # noqa: E731
+    def notify_switch(kind: str, on: bool, on_change) -> ft.Row:
+        return ft.Row(
+            [
+                ft.Column(
+                    [text(t(f"{kind}.setting"), size=15, weight=ft.FontWeight.W_600, text_align=ft.TextAlign.LEFT),
+                     text(t(f"{kind}.setting_detail", shift=f"{SHIFT_C:.0f}"), size=13, color=MUTED,
+                          text_align=ft.TextAlign.LEFT)],
+                    spacing=2, expand=True,
+                ),
+                ft.Switch(value=on, active_color=FOREST, on_change=on_change),
+            ],
+            width=300,
+        )
+
+    notifications = ft.Column(
+        [
+            heading("settings.notifications"),
+            notify_switch("morning", app.morning == "on",
+                          lambda e: app.page.run_task(app.set_notifications, e.control.value, None)),
+            notify_switch("alert", app.alerts == "on",
+                          lambda e: app.page.run_task(app.set_notifications, None, e.control.value)),
+        ],
+        spacing=10,
+        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        visible=app.can_notify(),
+    )
     return ft.BottomSheet(
         bgcolor=CANVAS,
         show_drag_handle=True,
@@ -2210,6 +2690,8 @@ def settings_sheet(app: App) -> ft.BottomSheet:
                     ft.Container(height=6),
                     heading("settings.unit"),
                     units,
+                    ft.Container(height=6),
+                    notifications,
                     ft.Container(height=6),
                     heading("settings.sources"),
                     text(t("settings.sources_text"), size=13, color=MUTED),
@@ -2252,6 +2734,12 @@ async def main(page: ft.Page):
             outline=LINE,
             outline_variant=LINE,
         ),
+        system_overlay_style=ft.SystemOverlayStyle(
+            status_bar_color=ft.Colors.TRANSPARENT,
+            status_bar_icon_brightness=ft.Brightness.LIGHT,  # white clock and battery on the green band
+            system_navigation_bar_color=CARD,
+            system_navigation_bar_icon_brightness=ft.Brightness.DARK,
+        ),
     )
     page.window.width = WINDOW_WIDTH
     page.window.height = WINDOW_HEIGHT
@@ -2262,8 +2750,13 @@ async def main(page: ft.Page):
     page.update()  # apply the window size and fonts now, before waiting for the saved settings
 
     app = App(page)
+    if ftn is not None and not page.web and page.platform in (
+        ft.PagePlatform.ANDROID, ft.PagePlatform.ANDROID_TV, ft.PagePlatform.IOS,
+    ):
+        app.notifications = ftn.Notifications()  # registers with the page; used for the 8:00 message
     await app.load_settings()  # saved language and unit, before anything is drawn
     app.show_loader()
+    app.loading_step(0.25, "loading.step.info")
     app.build()
     if page.platform and page.platform.is_desktop() and not page.web:
         page.run_task(center_window, page)  # phones and browsers have no window to move
@@ -2271,6 +2764,7 @@ async def main(page: ft.Page):
     page.run_task(app.refresh_forever)
     page.run_task(app.load_fires)
     page.run_task(app.ping_forever)
+    page.run_task(app.ask_on_start)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 A Python-based application that combines a **Heat Risk Checker** and a **Fire Spread Simulator** to analyze weather conditions and simulate how wildfires spread.
 
-It is built with [Flet](https://flet.dev), so the same code runs as a **Windows desktop app** and as an **Android app (APK)**. For any place in Georgia it shows the live weather and heat risk, rates today's **fire danger with the Canadian Fire Weather Index** (the system EFFIS uses across Europe and the Caucasus), forecasts it for the **next 7 days**, and maps the fires NASA satellites have spotted in Georgia over the last 5 days, in **English and Georgian**.
+It is built with [Flet](https://flet.dev), so the same code runs as a **Windows desktop app** and as an **Android app (APK)**. For any place in Georgia it shows the live weather and heat risk, rates today's **fire danger with the Canadian Fire Weather Index** (the system EFFIS uses across Europe and the Caucasus), forecasts it for the **next 7 days**, maps the fires NASA satellites have spotted in Georgia over the last 5 days, and on phones sends a **weather message every morning at 8:00** and a **warning when the temperature changes sharply**, in **English and Georgian**.
 
 ---
 
@@ -10,17 +10,17 @@ It is built with [Flet](https://flet.dev), so the same code runs as a **Windows 
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/loading.png" width="230" alt="Loading screen"><br><b>Loading screen</b></td>
-    <td align="center"><img src="docs/screenshots/home.png" width="230" alt="Home screen with live weather"><br><b>Home</b> (live weather)</td>
+    <td align="center"><img src="docs/screenshots/loading.png" width="230" alt="Loading screen with progress bar"><br><b>Loading screen</b></td>
+    <td align="center"><img src="docs/screenshots/home.png" width="230" alt="Home: temperature, fire danger dial, weather picture and fire cases in one card"><br><b>Home</b> (live weather)</td>
+    <td align="center"><img src="docs/screenshots/forecast.png" width="230" alt="Next 7 days list with today marked"><br><b>Next 7 days</b> (live)</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/forest.png" width="230" alt="Fire simulation window with burned trees"><br><b>Fire simulation</b>*</td>
     <td align="center"><img src="docs/screenshots/fire-risk.png" width="230" alt="Fire Risk screen with live data"><br><b>Fire Risk</b> (live)</td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/forecast.png" width="230" alt="7-day fire danger forecast"><br><b>7-day forecast</b> (live)</td>
     <td align="center"><img src="docs/screenshots/fire-risk-extreme.png" width="230" alt="Fire Risk on an extreme day"><br><b>Fire Risk</b> on an extreme day*</td>
-    <td align="center"><img src="docs/screenshots/forest.png" width="230" alt="Forest simulation with burned trees"><br><b>Learning simulation</b>*</td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/fires-map.png" width="230" alt="Fires Happening map"><br><b>Fires Happening</b>*</td>
+    <td align="center"><img src="docs/screenshots/fires-map.png" width="230" alt="Map of fires in Georgia"><br><b>Fires</b>*</td>
     <td align="center"><img src="docs/screenshots/fires-list.png" width="230" alt="List of fires and industrial heat"><br><b>Fire list</b>*</td>
     <td align="center"><img src="docs/screenshots/fire-risk-georgian.png" width="230" alt="Fire Risk screen in Georgian"><br><b>Georgian</b> (live)</td>
   </tr>
@@ -33,31 +33,60 @@ It is built with [Flet](https://flet.dev), so the same code runs as a **Windows 
 ## Features
 
 ### Home
-- **Live weather** for Tbilisi or any town in Georgia (Open-Meteo): temperature, humidity, wind and cloud cover, with a weather picture that follows the sky (sun, night, cloud, rain, snow, wind).
-- **Heat risk** as a coloured pill under the temperature (Safe, Caution, Extreme caution, Danger, Extreme danger), from the NOAA Heat Index, plus a "feels like" temperature and a green-to-red meter.
-- **Today's fire danger** and the **number of fires in Georgia**, as cards that open the other screens.
-- **Check any location**: search any town or village in Georgia (only Georgia), or pick one of 8 cities.
-- **Check any temperature**: a heat index calculator for any temperature and humidity.
+- **One card for today**, with the temperature, the fire danger and the sky side by side:
+  - **Live weather** for Tbilisi or any town in Georgia (Open-Meteo): a big temperature, a weather picture that follows the sky (sun, night, cloud, rain, snow, wind), the time of the reading, and humidity, wind and cloud cover.
+  - **Fire danger today** between the temperature and the picture: a small half-circle dial like the signs at forest ranger stations, six coloured segments from green to dark red and a needle on today's level, which sweeps up once when the app opens. Under it, today's advice on a strip in the danger colour. Both open Fire Risk.
+  - **Heat risk** as a coloured label (Safe, Caution, Extreme caution, Danger, Extreme danger), from the NOAA Heat Index, with a "feels like" temperature.
+  - **How a fire would spread**: three cases (*heat alone*, *broken glass*, *flammable litter*), each simulated on 300 small forests burning at today's Fire Weather Index, and under them **Start fire simulation**. It opens a window that fetches the latest weather, lights a fire in a 10×10 forest and animates it spreading with the real wind; when the fire is out, an **X** in the corner closes it. The percentages show the danger level; they are not a forecast of a real forest.
+- **Next 7 days** as a list in date order. Each day shows its weekday and date, a weather picture, the top temperature and the danger written as a word on its traffic-light colour. **Today is marked** with a frame and a *Today* tag. A rain picture is only shown when at least 1 mm of rain is forecast, so a few drops don't make a dry day look rainy. A line under the list names the riskiest day.
+- **Fires in Georgia**: how many fires satellites have seen; opens the Fires screen.
+- **Place picker** in the green header: one of 8 cities, or **Search another place…** for any town or village in Georgia.
 
 ### Fire Risk
-- **Fire danger today** from the **Canadian Fire Weather Index (FWI)**, shown as a large badge in a traffic-light colour: green = safe, yellow = caution, red = danger. The FWI value is shown under it.
-- **Today's weather** as four big icons (air temperature, humidity, wind, sunshine) and two plain sentences on which way a fire would spread and whether broken glass could start one.
-- **Next 7 days**: a weather picture, the FWI number in its danger colour and the top temperature for each day, and a chip naming the riskiest day ("Highest risk: Monday (still Low)").
-- **Learning simulation**: three cases (*heat alone*, *broken glass*, *flammable litter*), each simulated on 300 small forests burning at today's FWI. Clearly labelled as a picture of the danger level, not a forecast of a real forest.
-- **Predict fire**: fetches the latest weather, lights a fire in a 10×10 forest and animates it spreading with the real wind.
-- Built to be **easy to read**, including for older people: large text, big numbers, short sentences.
+- **Fire danger today** from the **Canadian Fire Weather Index (FWI)** on a large dial, with the FWI value under it.
+- **Today's weather** as four coloured icons (air temperature, humidity, wind, sunshine or night) and two plain sentences on which way a fire would spread and whether broken glass could start one.
+- **Check any temperature**: a heat index calculator for any temperature and humidity (**Check heat risk**).
 - The weather and the danger **update by themselves every 15 minutes**.
 
-### Fires Happening
+### Fires
 - **A map of Georgia** with the real Black Sea coastline, terrain shading, the six main rivers, city dots and a legend.
 - **Red pins** for fires detected by NASA's VIIRS NOAA-21 satellite in the last 5 days, sized by fire power, checked against OpenStreetMap so only fires **inside Georgia** are shown.
 - **A list of fires** with place name, time (Georgian time) and fire power, each with a Google Maps link.
 - **Likely industrial heat**: satellites can't tell a steel plant from a fire. A hot spot within 2 km of a known heat-producing site that was also seen on another day in the last 15 days is shown as a grey square and not counted as a fire (see [Validation](#validation-of-the-industrial-heat-filter)).
 
+### Notifications (phones)
+
+**Morning weather message**
+- **Every day at 8:00** the phone shows a notification like: *"Today is 18°C with 9 km/h wind. This weather is good for camping."*
+- The advice is chosen from the day's forecast, the most serious first, so a stormy or dangerously hot day is never called a beach day:
+
+  | Advice | When |
+  |---|---|
+  | Too dangerous to go outside | thunderstorms, or wind of 50 km/h or more |
+  | Dangerously hot | the Heat Index reaches *Danger* |
+  | Snow / Rain | at least 1 mm of snow, or 5 mm of rain |
+  | Don't light campfires or barbecues | fire danger *High* or above |
+  | Good for the beach | dry, calm and at least 27 °C |
+  | Good for camping | dry, calm, at least 15 °C, and a mild morning (10 °C or more) |
+  | Good for a walk in nature | dry, calm and at least 12 °C |
+  | Cold day | below 5 °C |
+  | Okay for a walk | anything else |
+
+**Temperature change alerts**
+- A warning when it gets **6 °C warmer or colder than at the same hour the day before**, for example: *"Getting colder · Tbilisi. The temperature has dropped to 15°C, 7° colder than yesterday at this time. Dress warmly."*
+- Comparing with the same hour yesterday catches real changes in the weather (a cold front, a heat wave) but not the normal warming of every morning and cooling of every evening.
+- At most one alert a day, only between 9:00 and 21:00, for the next 3 days.
+
+**For both**
+- When the app starts, it asks for Android's notification permission. If the answer is no, it asks again at the next start; once it's yes, it never asks again, and both the morning message and the alerts are on. Each can be switched on or off in **Settings → Notifications**.
+- They are written in the **language chosen in the app's Settings** (English or Georgian) and in its °C/°F unit; changing either rewrites them. Each language has its own Android notification channel.
+- **How it works:** a scheduled notification is shown by Android itself, while the app is closed, so its text has to be written in advance. Each time the app updates the forecast (on opening and every 15 minutes) it writes the next mornings and the coming alerts from the hourly forecast and hands them to Android, which keeps them even after a restart. If the app isn't opened for a week, they stop until it is opened again. Uses the official [flet-notifications](https://pypi.org/project/flet-notifications/) package (`flutter_local_notifications`).
+
 ### Everywhere
 - **English and Georgian**, switched in Settings and remembered between launches, together with °C/°F.
-- **Custom loading screen**: the phone's splash screen, a startup screen and an in-app loading screen.
-- **Mobile-first design** with Inter and Noto Sans Georgian fonts; on phones the header and tab bar stay clear of the status and navigation bars.
+- **"Fire lookout" design**: a deep forest-green header like a ranger-station sign, a pale sage page, white cards with a thin border, and green → yellow → orange → red for danger everywhere (green calms, amber asks for care, red warns). Big condensed numbers in Barlow Condensed, text in Inter, Georgian in Noto Sans Georgian.
+- Built to be **easy to read**, including for older people: large text, short sentences, buttons that say what they do, and three short tabs: *Home*, *Fire Risk*, *Fires*. Switching tabs fades gently from one screen to the next, and content scrolling under the header or above the tab bar softly blurs and fades out.
+- **One loading screen**: the artwork, the name and a progress bar that fills as each startup step finishes, with a small grey line saying what is happening (*Fetching information…*, *Getting APIs…*, *Checking weather…*, *Working out fire danger…*, *Almost there…*). The phone's splash screen and Flet's startup screen before it show only the same lookout green, so starting up looks like one screen. On phones the header and tab bar stay clear of the status and navigation bars.
 
 ---
 
@@ -103,7 +132,7 @@ pip install -r requirements-dev.txt
 python -m pytest tests
 ```
 
-**202 checks** in `tests/`:
+**264 checks** in `tests/`:
 
 | File | What it checks |
 |---|---|
@@ -111,7 +140,9 @@ python -m pytest tests
 | `test_heat.py` | Heat Index against 9 values from the NOAA heat index chart, and the heat risk levels |
 | `test_fire_sim.py` | wind direction, fire spreading only to neighbours, fires always burning out, a higher FWI burning more |
 | `test_nasa_firms.py` | distances, the industrial-site check, `days_seen`, and the Georgia filter (with the network faked) |
-| `test_day_icons.py` | which weather picture each forecast day gets |
+| `test_day_icons.py` | which weather picture each forecast day gets, and that a trace of rain doesn't count as a rainy day |
+| `test_morning.py` | the advice in the 8:00 message (storm, heat, rain, fire danger, beach, camping, walk, cold) and that each has a text in both languages |
+| `test_alerts.py` | temperature change alerts: a normal day's warming never alerts, a cold front and a heat wave do, once a day, never at night, only ahead |
 | `test_translations.py` | every text exists in English and Georgian and fills in the same values |
 
 ---
@@ -159,7 +190,7 @@ pip install -r requirements.txt
 
 **5. Add your NASA FIRMS key**
 
-The Fires Happening screen needs a free NASA FIRMS map key ([request one here](https://firms.modaps.eosdis.nasa.gov/api/map_key/)). Create a file called `.env` in the `Application` folder with:
+The Fires screen needs a free NASA FIRMS map key ([request one here](https://firms.modaps.eosdis.nasa.gov/api/map_key/)). Create a file called `.env` in the `Application` folder with:
 
 ```bash
 FIRMS_KEY=your_key_here
@@ -205,7 +236,7 @@ Run **`scripts\build_apk.bat`** (double-click it, or run it from a terminal). It
 scripts\build_apk.bat --arch arm64-v8a
 ```
 
-builds a smaller APK (about 60 MB) for 64-bit phones, nearly every Android phone from the last 6–7 years. The APK is saved in `Application\build\apk\`. Copy it to the phone, open it and allow "Install unknown apps". The app's name, version, icon, splash screen and startup screen are set in `Application\pyproject.toml`.
+builds a smaller APK (about 60 MB) for 64-bit phones, nearly every Android phone from the last 6–7 years. The APK is saved in `Application\build\apk\`. Copy it to the phone, open it and allow "Install unknown apps". The app's name, version, icon, splash screen and startup screen are set in `Application\pyproject.toml`. When the app starts it asks to send notifications; allow them for the morning message and temperature alerts.
 
 ---
 
@@ -244,9 +275,11 @@ Heat-Seeker/
 │   ├── pyproject.toml          Android build settings (name, version, icon, splash)
 │   ├── .env                    FIRMS_KEY (not committed)
 │   ├── core/                   The science and data, separate from the interface
-│   │   ├── heat.py             Heat Index, live weather, 7-day forecast, place search (Open-Meteo)
+│   │   ├── heat.py             Heat Index, live weather, 7-day forecast, 8:00 weather, place search (Open-Meteo)
 │   │   ├── fwi.py              Canadian Fire Weather Index System and EFFIS danger classes
 │   │   ├── fire_sim.py         Learning simulation of a forest fire, driven by the FWI
+│   │   ├── morning.py          Advice for the 8:00 morning message
+│   │   ├── alerts.py           Temperature change alerts from the hourly forecast
 │   │   └── nasa_firms.py       NASA FIRMS fires, Georgia filter, industrial heat check
 │   ├── data/
 │   │   ├── georgia_outline.json     Georgia's border and coastline
@@ -258,7 +291,7 @@ Heat-Seeker/
 │       ├── brand/                   Logo mark and window icon
 │       ├── weather/                 Weather pictures
 │       ├── forest/                  Sun, glass and litter pictures for the simulation
-│       └── fonts/                   Inter and Noto Sans Georgian (with licences)
+│       └── fonts/                   Inter, Barlow Condensed and Noto Sans Georgian (with licences)
 ├── tests/                      Unit tests (pytest)
 ├── validation/                 Industrial heat filter study: script, results, REPORT.md
 ├── scripts/build_apk.bat       Builds the Android APK
@@ -282,7 +315,8 @@ Heat-Seeker/
 | Map outline, coastline, rivers, industrial sites | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL |
 | Terrain heights | Copernicus DEM GLO-90, via the Open-Meteo elevation API |
 | Satellite images in the validation study | Esri World Imagery (Esri, Maxar, Earthstar Geographics) |
-| Fonts | [Inter](https://rsms.me/inter/) and [Noto Sans Georgian](https://github.com/notofonts/georgian), SIL Open Font License |
+| Fonts | [Inter](https://rsms.me/inter/), [Barlow Condensed](https://github.com/jpt/barlow) and [Noto Sans Georgian](https://github.com/notofonts/georgian), SIL Open Font License |
+| Notifications | [flet-notifications](https://pypi.org/project/flet-notifications/) (Flet), built on `flutter_local_notifications` |
 
 ---
 
@@ -615,7 +649,7 @@ To combine satellite technology, geographical intelligence, weather information,
 
 The application's design was created with AI assistance (Claude Code Opus 5.5).
 
-AI assistance (Claude Code, Opus 5.5) was also used to build and check the features added after the first versions: the Flet interface and map, the Fire Weather Index implementation and 7-day forecast, the industrial heat filter and its validation study, the unit tests and the Android build. The original Heat Risk Checker and Fire Spread Simulator above were written by hand. Every feature was checked by running the app with live and test data, and the science is checked by the tests against published values (NOAA heat index chart, Van Wagner & Pickett FWI test data).
+AI assistance (Claude Code, Opus 5.5) was also used to build and check the features added after the first versions: the Flet interface, its "fire lookout" redesign and map, the Fire Weather Index implementation and 7-day forecast, the morning weather message and temperature alerts, the industrial heat filter and its validation study, the unit tests and the Android build. The original Heat Risk Checker and Fire Spread Simulator above were written by hand. Every feature was checked by running the app with live and test data, and the science is checked by the tests against published values (NOAA heat index chart, Van Wagner & Pickett FWI test data).
 
 The application icon was created with ChatGPT by OpenAI.
 

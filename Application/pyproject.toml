@@ -3,7 +3,7 @@
 
 [project]
 name = "heat-seeker"
-version = "1.5.1"
+version = "1.6.1"
 description = "Heat risk, fire risk and live fires for Georgia"
 requires-python = ">=3.12"
 # Only what the app needs on a phone (requirements.txt one folder up is for the PC and also
@@ -29,6 +29,8 @@ include = [".env"]
 
 [tool.flet.android]
 adaptive_icon_background = "#DCEAF6"  # same light blue as assets/icon.png
+# Notification pictures: the app icon as a white silhouette (left) and the weather pictures (right)
+res_dir = "android_res"
 
 # Loading, step 1: the phone's own splash screen, shown the moment the app is tapped.
 # The picture is assets/splash.png (the sun-and-cloud artwork); the app is light-only,

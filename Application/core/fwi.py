@@ -1,22 +1,3 @@
-"""Canadian Forest Fire Weather Index (FWI) System.
-
-The FWI System is the fire danger rating used by Canada and, through EFFIS (the European
-Forest Fire Information System), across Europe, the Mediterranean and the Caucasus,
-including Georgia. It turns daily noon weather into six numbers:
-
-    FFMC  Fine Fuel Moisture Code   dryness of litter and fine fuels (hours to dry)
-    DMC   Duff Moisture Code        dryness of loosely packed organic layers (weeks)
-    DC    Drought Code              dryness of deep, compact organic layers (months)
-    ISI   Initial Spread Index      how fast a fire would spread (FFMC + wind)
-    BUI   Buildup Index             how much fuel is available to burn (DMC + DC)
-    FWI   Fire Weather Index        overall fire intensity (ISI + BUI)
-
-FFMC, DMC and DC carry over from day to day, so the index is calculated as a chain
-starting from the standard start-up values below. The equations are those of
-Van Wagner, C.E. (1987), "Development and structure of the Canadian Forest Fire Weather
-Index System", Forestry Technical Report 35, Canadian Forestry Service, Ottawa.
-"""
-
 from dataclasses import dataclass
 from math import exp, log, sqrt
 

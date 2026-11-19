@@ -3,6 +3,7 @@ import json
 import math
 import re
 from datetime import datetime, timedelta, timezone
+from datetime import time as clock
 from pathlib import Path
 
 import flet as ft
@@ -31,7 +32,9 @@ from core.fire_sim import (
 )
 from core import fwi
 from core.heat import fetch_current_weather, fetch_fire_weather, heat_risk_checker, search_places
-from core.alerts import SHIFT_C, hourly_series, temperature_shifts
+from core.alerts import SHIFT_C, daily_shifts, hourly_series
+from core.fire_marks import COLORS as FIRE_COLORS
+from core.fire_marks import fire_mark
 from core.morning import MORNING_HOUR, morning_advice
 from core.nasa_firms import DAYS as FIRE_DAYS
 from core.nasa_firms import (
@@ -331,6 +334,65 @@ def choice(options: list[tuple[str, str]], selected: str, on_change, width: floa
     )
 
 
+def parse_clock(value: str | None, default: clock) -> clock:
+    """'07:30' -> 7:30; anything else -> default."""
+    try:
+        hour, minute = (int(part) for part in (value or "").split(":"))
+        return clock(hour, minute)
+    except ValueError:
+        return default
+
+
+def clock_text(at: clock) -> str:
+    return f"{at.hour:02d}:{at.minute:02d}"
+
+
+def hour_value(values: list | None, hour: int):
+    """The value for one hour from a day's list of 24 hourly values, or None."""
+    if values and hour < len(values):
+        return values[hour]
+    return None
+
+
+def time_button(app: "App", at: clock, on_pick, enabled: bool = True) -> ft.Container:
+    """'Arrives at  08:00 >' : opens the phone's clock to pick a time (24-hour)."""
+    t = app.t
+    label = display(clock_text(at), size=22, color=INK)
+
+    def picked(e):
+        value = e.control.value
+        if value is None:
+            return
+        at_new = clock(value.hour, value.minute)
+        label.value = clock_text(at_new)
+        app.page.update()
+        on_pick(at_new)
+
+    def open_picker(e):
+        app.page.show_dialog(ft.TimePicker(
+            value=clock(*(int(x) for x in label.value.split(":"))),
+            hour_format=ft.TimePickerHourFormat.H24,
+            help_text=t("notify.pick"), confirm_text=t("notify.ok"), cancel_text=t("notify.cancel"),
+            on_change=picked,
+        ))
+
+    return ft.Container(
+        ft.Row(
+            [
+                ft.Icon(ft.CupertinoIcons.CLOCK, size=20, color=FOREST),
+                ft.Container(text(t("notify.time"), size=14, color=MUTED, text_align=ft.TextAlign.LEFT), expand=True),
+                label,
+                ft.Icon(ft.CupertinoIcons.CHEVRON_RIGHT, size=16, color=FAINT),
+            ],
+            spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        on_click=open_picker if enabled else None,
+        opacity=1.0 if enabled else 0.4,
+        bgcolor=PANEL, border_radius=12,
+        padding=ft.Padding.symmetric(horizontal=12, vertical=6),
+    )
+
+
 def to_unit(celsius: float, unit: str) -> float:
     return celsius * 9 / 5 + 32 if unit == "F" else celsius
 
@@ -523,6 +585,11 @@ class App:
         self.alerts: str | None = None  # temperature change alerts: "on", "off" or None (not asked)
         self.notify_allowed = False  # the phone has allowed notifications: don't ask again
         self.notifications = None  # the notifications service, on phones only
+        # When the two notifications arrive (the user picks them in the survey or Settings)
+        self.morning_at = clock(MORNING_HOUR, 0)
+        self.alert_at = clock(MORNING_HOUR, 0)
+        self.onboarded = False  # the first-launch survey has been answered
+        self.asked_in_survey = False  # permission was just asked at the end of the survey
 
     # --- Saved settings ---------------------------------------------------------
     async def load_settings(self):
@@ -533,8 +600,15 @@ class App:
             morning = await asyncio.wait_for(self.prefs.get("morning"), 3)
             alerts = await asyncio.wait_for(self.prefs.get("alerts"), 3)
             allowed = await asyncio.wait_for(self.prefs.get("notify_allowed"), 3)
+            morning_time = await asyncio.wait_for(self.prefs.get("morning_time"), 3)
+            alert_time = await asyncio.wait_for(self.prefs.get("alert_time"), 3)
+            onboarded = await asyncio.wait_for(self.prefs.get("onboarded"), 3)
         except Exception:
+            self.onboarded = True  # nothing could be saved either: don't show the survey every time
             return  # storage unavailable or too slow: keep the defaults
+        self.onboarded = onboarded == "yes"
+        self.morning_at = parse_clock(morning_time, self.morning_at)
+        self.alert_at = parse_clock(alert_time, self.alert_at)
         if morning in ("on", "off"):
             self.morning = morning
         if alerts in ("on", "off"):
@@ -550,6 +624,27 @@ class App:
             await self.prefs.set(key, value)
         except Exception:
             pass  # not being able to save a preference shouldn't break the app
+
+    async def run_survey(self):
+        """First launch: the two-step survey, before anything else is shown."""
+        finished = asyncio.Event()
+        survey = Survey(self, finished)
+        # On the page itself, not the overlay: the time picker dialog must open on top of it
+        self.page.controls.clear()
+        self.page.add(survey.control)
+        survey.shown = True
+        await finished.wait()
+        self.page.controls.clear()
+        self.page.update()
+
+    async def set_notify_time(self, kind: str, at: clock):
+        """A new time for the morning message ("morning") or the temperature warning ("alert")."""
+        if kind == "morning":
+            self.morning_at = at
+        else:
+            self.alert_at = at
+        await self.save_setting(f"{kind}_time", clock_text(at))
+        await self.schedule_notifications()
 
     # --- Language helpers ----------------------------------------------------
     def t(self, key: str, **fields) -> str:
@@ -737,7 +832,7 @@ class App:
         """Ask the phone for notification permission once the app has started. Asked at every
         start until it's allowed; once allowed, never again. Allowing turns on the 8:00 message
         and the temperature alerts (unless they were switched off in Settings)."""
-        if not self.can_notify() or self.notify_allowed:
+        if not self.can_notify() or self.notify_allowed or self.asked_in_survey:
             return
         for _ in range(60):  # wait for the loading screen to go, so the question isn't hidden
             if self.loader is None:
@@ -847,13 +942,18 @@ class App:
     def morning_text(self, day: dict) -> tuple[str, str]:
         """Title and text of one morning's message."""
         t = self.t
-        temp = day.get("morning_temp")
+        hour = self.morning_at.hour
+        temp = hour_value(day.get("hours"), hour)
+        if temp is None:
+            temp = day.get("morning_temp")
         if temp is None:
             temp = day["temp"]
-        wind = day.get("morning_wind")
+        wind = hour_value(day.get("wind_hours"), hour)
+        if wind is None:
+            wind = day.get("morning_wind")
         if wind is None:
             wind = day["wind"]
-        advice = morning_advice({**day, "danger": day["fwi"].danger})
+        advice = morning_advice({**day, "morning_temp": temp, "danger": day["fwi"].danger})
         body = t(
             "morning.body",
             temp=f"{to_unit(temp, self.unit):.0f}°{self.unit}",
@@ -865,9 +965,10 @@ class App:
     async def schedule_mornings(self):
         """Write the next mornings' messages from the latest forecast and hand them to the phone.
 
-        The phone delivers them at 8:00 even when the app is closed. The text can't be worked out
-        at 8:00 itself (no Python runs then), so it is written from the forecast for 8:00, and
-        rewritten whenever the forecast, place, language or unit changes.
+        The phone delivers them at the chosen time (8:00 unless changed) even when the app is
+        closed. The text can't be worked out then (no Python runs), so it is written from the
+        forecast for that hour, and rewritten whenever the forecast, place, language, unit or
+        time changes.
         """
         if not self.can_notify() or self.morning != "on" or not self.fire_days or not self.weather:
             return
@@ -876,30 +977,32 @@ class App:
         local_now = datetime.strptime(self.weather["time"], "%Y-%m-%dT%H:%M")  # the place's local time
         days = [d for d in self.fire_days if d["forecast"]][:MORNING_DAYS]
         for i, day in enumerate(days):
-            when = datetime.strptime(day["date"], "%Y-%m-%d").replace(hour=MORNING_HOUR)
+            when = datetime.combine(datetime.strptime(day["date"], "%Y-%m-%d").date(), self.morning_at)
             if when <= local_now:
-                continue  # today's 8:00 has passed
+                continue  # today's time has passed
             title, body = self.morning_text(day)
             if not await self.post(MORNING_ID + i, when, title, body, "morning", day_icon_name(day)):
                 return  # notifications blocked or unavailable: the rest of the app carries on
 
-    def alert_text(self, alert: dict) -> tuple[str, str]:
-        """Title and text of one temperature change alert, in the app's language and unit."""
+    def alert_text(self, shift: dict) -> tuple[str, str]:
+        """Title and text of one temperature warning, in the app's language and unit."""
         t = self.t
-        up = alert["change"] > 0
-        change = abs(alert["change"]) * (1.8 if self.unit == "F" else 1)
+        up = shift["change"] > 0
+        change = abs(shift["change"]) * (1.8 if self.unit == "F" else 1)
         body = t(
             "alert.body_up" if up else "alert.body_down",
-            temp=f"{to_unit(alert['temp'], self.unit):.0f}°{self.unit}",
+            temp=f"{to_unit(shift['temp'], self.unit):.0f}°{self.unit}",
             change=f"{change:.0f}",
+            time=f"{shift['peak']:%H:%M}",
         )
         return t("alert.title_up" if up else "alert.title_down", city=self.city_name()), body
 
     async def schedule_alerts(self):
         """Warn when it will be much warmer or colder than at the same hour the day before.
 
-        Like the morning message, the alerts are written ahead from the hourly forecast (no Python
-        runs in the background) and rewritten whenever the forecast, place, language or unit changes.
+        One warning per such day, at the time the user picked (8:00 unless changed). Like the
+        morning message, they are written ahead from the hourly forecast (no Python runs in the
+        background) and rewritten whenever the forecast, place, language, unit or time changes.
         """
         if not self.can_notify() or self.alerts != "on" or not self.fire_days or not self.weather:
             return
@@ -908,10 +1011,15 @@ class App:
         local_now = datetime.strptime(self.weather["time"], "%Y-%m-%dT%H:%M")
         series = hourly_series(self.fire_days[-(ALERT_SLOTS + 8):])
         pictures = {d["date"]: day_icon_name(d) for d in self.fire_days}
-        for i, alert in enumerate(temperature_shifts(series, local_now)[:ALERT_SLOTS]):
-            title, body = self.alert_text(alert)
-            picture = pictures.get(alert["when"].strftime("%Y-%m-%d"), "weather_sun.png")
-            if not await self.post(ALERT_ID + i, alert["when"], title, body, "alert", picture):
+        upcoming = []
+        for shift in daily_shifts(series, local_now):
+            when = datetime.combine(shift["date"], self.alert_at)
+            if when > local_now:  # today's time may already have passed
+                upcoming.append((when, shift))
+        for i, (when, shift) in enumerate(upcoming[:ALERT_SLOTS]):
+            title, body = self.alert_text(shift)
+            picture = pictures.get(f"{shift['date']:%Y-%m-%d}", "weather_sun.png")
+            if not await self.post(ALERT_ID + i, when, title, body, "alert", picture):
                 return
 
     async def load_fires(self, e=None):
@@ -954,9 +1062,10 @@ class App:
             group = groups.get(cell)
             if group is None:
                 industrial = await self._industrial_heat(fire, detections, history)
-                groups[cell] = {"fire": fire, "count": 1, "industrial": industrial}
+                groups[cell] = {"fire": fire, "count": 1, "industrial": industrial, "frp_max": float(fire["frp"])}
             else:
                 group["count"] += 1
+                group["frp_max"] = max(group.get("frp_max", 0.0), float(fire["frp"]))
                 if detected_at(fire) > detected_at(group["fire"]):
                     group["fire"] = fire
             self._render_fires()
@@ -986,30 +1095,28 @@ class App:
         self.views.shortcuts.render()
         self.page.update()
 
-    async def ping_forever(self):
-        """Expanding, fading ring around every fire pin while Fires Happening is open."""
-        grow = ft.Animation(duration=1200, curve=ft.AnimationCurve.EASE_OUT)
+
+    async def pulse_forever(self):
+        """A thin ring in each dot's colour grows out of it and fades, every couple of seconds,
+        while Fires is open. Small and slow on purpose: it shows the fires are live, it doesn't
+        make a field fire look like a disaster."""
+        grow = ft.Animation(duration=1600, curve=ft.AnimationCurve.EASE_OUT)
         reset = ft.Animation(duration=0)
         while True:
             rings = self.views.fires.rings if self.views else []
             if self.screen != FIRES_HAPPENING or not rings:
                 await asyncio.sleep(0.5)
                 continue
-            glows = self.views.fires.glows
-            for ring in rings:
-                ring.animate_scale = ring.animate_opacity = grow
-                ring.scale, ring.opacity = 3, 0
-            for glow in glows:
-                glow.scale = 1.3
-            self.page.update()
-            await asyncio.sleep(1.3)
             for ring in rings:
                 ring.animate_scale = ring.animate_opacity = reset
-                ring.scale, ring.opacity = 1, 0.7
-            for glow in glows:
-                glow.scale = 1.0
+                ring.scale, ring.opacity = 1.0, 0.7
             self.page.update()
-            await asyncio.sleep(0.4)
+            await asyncio.sleep(0.05)
+            for ring in rings:
+                ring.animate_scale = ring.animate_opacity = grow
+                ring.scale, ring.opacity = 2.2, 0.0
+            self.page.update()
+            await asyncio.sleep(2.2)
 
 
 # ---------------------------------------------------------------------------
@@ -1934,44 +2041,86 @@ def georgia_map(app: App) -> ft.Stack:
     )
 
 
-def fire_pin(lat: float, lon: float, power_mw: float, tooltip: str) -> tuple[ft.Control, ft.Container, ft.Container]:
-    """A red location pin with a soft glow and drop shadow, bigger for more powerful fires.
-    Its tip sits on the fire. Returns (pin, ring); the ring pings out from the tip."""
+def fire_pin(lat: float, lon: float, mark: dict, tooltip: str, on_click=None) -> tuple[ft.Control, ft.Container]:
+    """A round dot on the fire: yellow, orange or red and bigger for a hotter, wider fire, paler
+    once it is more than a day old (see core/fire_marks.py). A thin ring in the same colour
+    softly pulses out of it (App.pulse_forever). Returns (dot, ring)."""
     x, y = map_xy(lat, lon)
-    size = round(34 + min(10, 3 * math.log2(1 + power_mw)))
-    box_w, box_h = size + 34, size + 22
-    tip_x, tip_y = box_w / 2, box_h - 11  # where the pin points, inside the box
-    glow = size * 0.55
+    size = mark["size"]
+    box = size + 24  # a bigger tap target than the dot itself
+    centre = box / 2
     ring = ft.Container(
-        width=10, height=10, border_radius=5, border=ft.Border.all(2, FLAME), opacity=0.7,
-        left=tip_x - 5, top=tip_y - 5,
+        width=size, height=size, border_radius=size / 2,
+        border=ft.Border.all(2, mark["color"]), opacity=0.0, scale=1.0,
+        left=centre - size / 2, top=centre - size / 2,
     )
-    halo = ft.Container(  # soft red glow around the spot; it gently pulses
-        width=glow * 2, height=glow * 2, border_radius=glow, left=tip_x - glow, top=tip_y - glow,
-        bgcolor=ft.Colors.with_opacity(0.18, FLAME),
-        shadow=ft.BoxShadow(blur_radius=14, spread_radius=2, color=ft.Colors.with_opacity(0.30, FLAME)),
-        scale=1.0, animate_scale=ft.Animation(900, ft.AnimationCurve.EASE_IN_OUT),
+    dot = ft.Container(
+        width=size, height=size, border_radius=size / 2,
+        bgcolor=mark["color"], opacity=mark["opacity"],
+        border=ft.Border.all(1.5, CARD),
+        shadow=ft.BoxShadow(blur_radius=4, offset=ft.Offset(0, 1), color=ft.Colors.with_opacity(0.30, "#000000")),
+        left=centre - size / 2, top=centre - size / 2,
     )
-    pin = ft.Stack(
-        [
-            halo,
-            ring,
-            ft.Container(  # contact shadow under the tip
-                width=10, height=3, border_radius=5, left=tip_x - 5, top=tip_y - 1.5,
-                bgcolor=ft.Colors.with_opacity(0.14, "#000000"),
-                shadow=ft.BoxShadow(blur_radius=3, color=ft.Colors.with_opacity(0.18, "#000000")),
-            ),
-            ft.Container(
-                ft.Icon(
-                    ft.Icons.LOCATION_ON, size=size, color=FLAME,
-                    shadows=[ft.BoxShadow(blur_radius=6, offset=ft.Offset(0, 3), color=ft.Colors.with_opacity(0.30, "#000000"))],
+    pin = ft.Container(
+        ft.Stack([ring, dot], width=box, height=box, clip_behavior=ft.ClipBehavior.NONE),
+        width=box, height=box, left=x - centre, top=y - centre,
+        on_click=on_click, tooltip=None if on_click else tooltip,
+    )
+    return pin, ring
+
+
+TIP_WIDTH = 188
+TIP_HEIGHT = 96  # about; used only to keep the box inside the map
+
+
+def fire_tip(app: App, group: dict, on_close) -> ft.Control:
+    """Small box on the map next to a tapped fire: how big it is, where, when, and the numbers."""
+    t = app.t
+    fire, mark = group["fire"], fire_mark_of(group)
+    x, y = map_xy(float(fire["latitude"]), float(fire["longitude"]))
+    gap = mark["size"] / 2 + 8
+    left = min(max(6, x - TIP_WIDTH / 2), MAP_WIDTH - TIP_WIDTH - 6)
+    below = y + gap + TIP_HEIGHT < MAP_HEIGHT - 4
+    top = y + gap if below else max(4, y - gap - TIP_HEIGHT)
+    facts = [t("fires.power", power=f"{group.get('frp_max', float(fire['frp'])):.1f}")]
+    if group["count"] > 1:
+        facts.append(t("fires.seen_times", count=group["count"]))
+    left_align = ft.TextAlign.LEFT
+    return ft.Container(
+        ft.Column(
+            [
+                ft.Row(
+                    [
+                        ft.Container(width=10, height=10, border_radius=5, bgcolor=mark["color"]),
+                        ft.Container(text(t(f"fires.level.{mark['level']}"), size=13, weight=ft.FontWeight.W_700,
+                                          color=INK, text_align=left_align), expand=True),
+                        ft.Icon(ft.CupertinoIcons.XMARK, size=14, color=FAINT),
+                    ],
+                    spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
-                left=tip_x - size / 2, top=tip_y - size * 0.92, tooltip=tooltip,
-            ),
-        ],
-        left=x - tip_x, top=y - tip_y, width=box_w, height=box_h, clip_behavior=ft.ClipBehavior.NONE,
+                text(place_name(fire["address"]), size=13, color=INK, weight=ft.FontWeight.W_600, text_align=left_align),
+                text(app.when(detected_at(fire)), size=12, color=MUTED, text_align=left_align),
+                text(" · ".join(facts), size=11.5, color=MUTED, text_align=left_align),
+            ],
+            spacing=2, tight=True,
+        ),
+        width=TIP_WIDTH, left=left, top=top,
+        bgcolor=CARD, border_radius=12, border=ft.Border.all(1, LINE),
+        padding=ft.Padding.symmetric(horizontal=10, vertical=8),
+        shadow=ft.BoxShadow(blur_radius=12, offset=ft.Offset(0, 3), color=ft.Colors.with_opacity(0.22, "#000000")),
+        on_click=on_close,
     )
-    return pin, ring, halo
+
+
+def fire_key(group: dict) -> tuple[str, str]:
+    return group["fire"]["latitude"], group["fire"]["longitude"]
+
+
+def fire_mark_of(group: dict) -> dict:
+    """Map dot for one fire group: strongest heat seen there, number of detections, age."""
+    fire = group["fire"]
+    hours = (datetime.now(GEORGIA_TZ) - detected_at(fire)).total_seconds() / 3600
+    return fire_mark(group.get("frp_max", float(fire["frp"])), group["count"], hours)
 
 
 def real_fires(groups: dict) -> list[dict]:
@@ -2049,13 +2198,13 @@ def place_card(app: App, fire: dict, icon: ft.Control, tint: str, tag: str | Non
     )
 
 
-def fire_card(app: App, fire: dict, detections: int) -> ft.Control:
+def fire_card(app: App, fire: dict, detections: int, color: str = FLAME) -> ft.Control:
     t = app.t
     details = [t("fires.power", power=f"{float(fire['frp']):.1f}")]
     if detections > 1:
         details.append(t("fires.seen_times", count=detections))
     return place_card(
-        app, fire, ft.Icon(ft.CupertinoIcons.FLAME_FILL, color=FLAME, size=21), FLAME_TINT, None, details, FLAME,
+        app, fire, ft.Icon(ft.CupertinoIcons.FLAME_FILL, color=color, size=21), FLAME_TINT, None, details, FLAME,
     )
 
 
@@ -2065,7 +2214,9 @@ def map_legend(app: App) -> ft.Control:
     entry = lambda mark, key: ft.Row([mark, text(t(key), size=12, color=MUTED)], spacing=5, tight=True)  # noqa: E731
     return ft.Row(
         [
-            entry(ft.Icon(ft.Icons.LOCATION_ON, color=FLAME, size=16), "map.legend_fire"),
+            entry(ft.Row([ft.Container(width=d, height=d, border_radius=d / 2, bgcolor=FIRE_COLORS[level])
+                          for level, d in (("small", 8), ("medium", 11), ("large", 14))],
+                         spacing=3, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER), "map.legend_fire"),
             entry(ft.Container(width=10, height=10, border_radius=2.5, bgcolor="#4B5563"), "map.legend_industrial"),
             entry(ft.Container(width=8, height=8, border_radius=4, bgcolor=INK), "map.legend_city"),
         ],
@@ -2093,8 +2244,8 @@ class FiresView:
         t = app.t
         self.map = georgia_map(app)
         self.base_layers = list(self.map.controls)
-        self.rings: list[ft.Container] = []
-        self.glows: list[ft.Container] = []
+        self.rings: list[ft.Container] = []  # pulsed by App.pulse_forever
+        self.tip_key = None  # the fire whose info box is open
         self.status = text("", size=15)  # while loading or when something went wrong
         self.count = display("", size=64, style=ft.TextStyle(height=1.0))
         self.count_label = text("", size=17, weight=ft.FontWeight.W_600)
@@ -2133,6 +2284,12 @@ class FiresView:
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         )
 
+    def toggle_tip(self, key):
+        """Open the info box for the tapped fire, or close it (same fire again, or the map)."""
+        self.tip_key = None if key == self.tip_key else key
+        self.render()
+        self.app.page.update()
+
     def render(self):
         app, t, fires = self.app, self.app.t, self.app.fires
         fire_groups, heat_groups = real_fires(fires["groups"]), industrial_spots(fires["groups"])
@@ -2140,7 +2297,7 @@ class FiresView:
         status = fires["status"]
         self.refresh.disabled = status in ("loading", "checking")
 
-        pins, self.rings, self.glows = [], [], []
+        pins, self.rings = [], []
         for g in heat_groups:
             fire = g["fire"]
             pins.append(
@@ -2149,18 +2306,28 @@ class FiresView:
                     f"{t('fires.industrial_label')}\n{place_name(fire['address'])}",
                 )
             )
-        for g in fire_groups:
+        # Big dots first, so a small one next to a big one stays visible on top
+        for g in sorted(fire_groups, key=lambda g: -fire_mark_of(g)["size"]):
             fire = g["fire"]
-            pin, ring, glow = fire_pin(
-                float(fire["latitude"]), float(fire["longitude"]), float(fire["frp"]),
-                f"{place_name(fire['address'])}\n{app.when(detected_at(fire))}",
+            pin, ring = fire_pin(
+                float(fire["latitude"]), float(fire["longitude"]), fire_mark_of(g),
+                on_click=lambda e, k=fire_key(g): self.toggle_tip(k),
+                tooltip=f"{place_name(fire['address'])}\n{app.when(detected_at(fire))}",
             )
             pins.append(pin)
             self.rings.append(ring)
-            self.glows.append(glow)
-        self.map.controls = self.base_layers + pins
+        tip = []
+        open_group = next((g for g in fire_groups if fire_key(g) == self.tip_key), None)
+        if open_group:
+            # Tapping anywhere else on the map closes the box
+            catcher = ft.Container(left=0, top=0, width=MAP_WIDTH, height=MAP_HEIGHT, bgcolor=ft.Colors.TRANSPARENT,
+                                   on_click=lambda e: self.toggle_tip(None))
+            tip = [catcher, fire_tip(app, open_group, lambda e: self.toggle_tip(None))]
+        else:
+            self.tip_key = None
+        self.map.controls = self.base_layers + pins + tip
         newest = lambda gs: sorted(gs, key=lambda g: detected_at(g["fire"]), reverse=True)  # noqa: E731
-        self.list.controls = [fire_card(app, g["fire"], g["count"]) for g in newest(fire_groups)] + [
+        self.list.controls = [fire_card(app, g["fire"], g["count"], fire_mark_of(g)["color"]) for g in newest(fire_groups)] + [
             industrial_card(app, g) for g in newest(heat_groups)
         ]
 
@@ -2697,6 +2864,193 @@ def location_sheet(app: App) -> ft.BottomSheet:
     )
 
 
+class Survey:
+    """First launch only: two short steps on their own pages, before the app loads.
+    Step 1: language and temperature unit. Step 2: the two notifications, each with its time.
+    Start saves everything and, on a phone, asks for notification permission."""
+
+    def __init__(self, app: App, finished: asyncio.Event):
+        self.app = app
+        self.finished = finished
+        self.step = 1
+        self.morning_on = app.morning != "off"
+        self.alerts_on = app.alerts != "off"
+        self.body = ft.AnimatedSwitcher(
+            ft.Container(), transition=ft.AnimatedSwitcherTransition.FADE, duration=220,
+            reverse_duration=120,
+        )
+        self.header = ft.Container(bgcolor=BAND)
+        self.shown = False  # on the page yet (set by App.run_survey)
+        self.control = ft.Container(
+            expand=True, bgcolor=CANVAS,
+            content=ft.Column([self.header, ft.Container(self.body, expand=True)], spacing=0),
+        )
+        self.render()
+
+    # one big tappable option: selected = green frame, soft green fill, tick
+    def option(self, label: str, selected: bool, on_click, lead: ft.Control | None = None) -> ft.Control:
+        return ft.Container(
+            ft.Row(
+                ([lead] if lead else [])
+                + [
+                    ft.Container(text(label, size=18, weight=ft.FontWeight.W_600, text_align=ft.TextAlign.LEFT), expand=True),
+                    ft.Icon(ft.CupertinoIcons.CHECKMARK_ALT_CIRCLE_FILL if selected else ft.CupertinoIcons.CIRCLE,
+                            color=FOREST if selected else LINE, size=26),
+                ],
+                spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            on_click=on_click, ink=True,
+            bgcolor=MINT if selected else CARD, border_radius=14,
+            border=ft.Border.all(2, BAND) if selected else ft.Border.all(1, LINE),
+            padding=ft.Padding.symmetric(horizontal=16, vertical=14),
+        )
+
+    def notify_card(self, kind: str, on: bool, at: clock, icon, color) -> ft.Control:
+        t = self.app.t
+
+        def toggle(e):
+            if kind == "morning":
+                self.morning_on = e.control.value
+            else:
+                self.alerts_on = e.control.value
+            self.render()
+
+        def pick(value: clock):
+            if kind == "morning":
+                self.app.morning_at = value
+            else:
+                self.app.alert_at = value
+
+        return card(
+            ft.Column(
+                [
+                    ft.Row(
+                        [
+                            ft.Container(ft.Icon(icon, color=color, size=24), width=42, height=42, border_radius=12,
+                                         bgcolor=ft.Colors.with_opacity(0.12, color), alignment=ft.Alignment.CENTER),
+                            ft.Column(
+                                [text(t(f"{kind}.setting"), size=16, weight=ft.FontWeight.W_700, text_align=ft.TextAlign.LEFT),
+                                 text(t(f"{kind}.setting_detail", shift=f"{SHIFT_C:.0f}"), size=13, color=MUTED,
+                                      text_align=ft.TextAlign.LEFT)],
+                                spacing=2, expand=True,
+                            ),
+                            ft.Switch(value=on, active_color=FOREST, on_change=toggle),
+                        ],
+                        spacing=10, vertical_alignment=ft.CrossAxisAlignment.START,
+                    ),
+                    time_button(self.app, at, pick, enabled=on),
+                ],
+                spacing=12,
+            ),
+            padding=ft.Padding.all(14),
+        )
+
+    def set_lang(self, lang: str):
+        self.app.lang = lang
+        self.render()
+
+    def set_unit(self, unit: str):
+        self.app.unit = unit
+        self.render()
+
+    def go(self, step: int):
+        self.step = step
+        self.render()
+
+    async def finish(self, e):
+        app = self.app
+        app.morning = "on" if self.morning_on else "off"
+        app.alerts = "on" if self.alerts_on else "off"
+        for key, value in (
+            ("lang", app.lang), ("unit", app.unit), ("morning", app.morning), ("alerts", app.alerts),
+            ("morning_time", clock_text(app.morning_at)), ("alert_time", clock_text(app.alert_at)),
+            ("onboarded", "yes"),
+        ):
+            await app.save_setting(key, value)
+        app.onboarded = True
+        if app.can_notify() and (self.morning_on or self.alerts_on) and not app.notify_allowed:
+            app.asked_in_survey = True
+            try:
+                allowed = await app.notifications.request_permissions()
+            except Exception:
+                allowed = False
+            if allowed:
+                app.notify_allowed = True
+                await app.save_setting("notify_allowed", "yes")
+        self.finished.set()
+
+    def render(self):
+        app, t = self.app, self.app.t
+        logo = ft.Image(src="/brand/heat_seeker_mark.png", width=40, height=26, fit=ft.BoxFit.CONTAIN,
+                        color=CARD, color_blend_mode=ft.BlendMode.SRC_IN)
+        bars = [
+            ft.Container(height=5, expand=True, border_radius=3,
+                         bgcolor=CARD if n <= self.step else ft.Colors.with_opacity(0.25, CARD))
+            for n in (1, 2)
+        ]
+        self.header.content = ft.SafeArea(
+            ft.Container(
+                ft.Column(
+                    [
+                        ft.Row([logo, display("Heat-Seeker", size=25, color=CARD)], spacing=8, tight=True),
+                        ft.Container(height=6),
+                        display(t("survey.welcome"), size=30, color=CARD, text_align=ft.TextAlign.LEFT),
+                        ft.Container(height=4),
+                        ft.Row(bars, spacing=6),
+                        text(t("survey.step", n=self.step), size=13, color=ft.Colors.with_opacity(0.8, CARD),
+                             text_align=ft.TextAlign.LEFT),
+                    ],
+                    spacing=6, tight=True,
+                ),
+                padding=ft.Padding.only(left=PAGE_PADDING, right=PAGE_PADDING, top=8, bottom=18),
+            ),
+            avoid_intrusions_bottom=False,
+        )
+        heading = lambda key: display(t(key), size=24, text_align=ft.TextAlign.LEFT)  # noqa: E731
+        if self.step == 1:
+            unit_mark = lambda sign: display(sign, size=26, color=FOREST, width=40)  # noqa: E731
+            items = [
+                heading("survey.language"),
+                *[self.option(name, app.lang == code, lambda e, c=code: self.set_lang(c))
+                  for code, name in LANGUAGES.items()],
+                ft.Container(height=10),
+                heading("survey.unit"),
+                self.option(t("settings.celsius"), app.unit == "C", lambda e: self.set_unit("C"), unit_mark("°C")),
+                self.option(t("settings.fahrenheit"), app.unit == "F", lambda e: self.set_unit("F"), unit_mark("°F")),
+            ]
+            buttons = [ft.Container(primary_button(t("survey.next"), lambda e: self.go(2),
+                                                   icon=ft.CupertinoIcons.ARROW_RIGHT), expand=True)]
+        else:
+            items = [
+                heading("survey.notify_title"),
+                text(t("survey.notify_intro"), size=14, color=MUTED, text_align=ft.TextAlign.LEFT),
+                ft.Container(height=4),
+                self.notify_card("morning", self.morning_on, app.morning_at, ft.CupertinoIcons.SUN_MAX, "#D97706"),
+                self.notify_card("alert", self.alerts_on, app.alert_at, ft.CupertinoIcons.THERMOMETER, "#EA580C"),
+            ]
+            buttons = [
+                ft.TextButton(t("survey.back"), on_click=lambda e: self.go(1),
+                              style=ft.ButtonStyle(color=FOREST, padding=ft.Padding.symmetric(horizontal=18, vertical=14))),
+                ft.Container(primary_button(t("survey.done"), self.finish, icon=ft.CupertinoIcons.CHECKMARK_ALT),
+                             expand=True),
+            ]
+        self.body.content = ft.Container(
+            ft.Column(
+                [
+                    ft.Column(items, spacing=10, scroll=ft.ScrollMode.AUTO, expand=True,
+                              horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+                    ft.SafeArea(ft.Row(buttons, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                                avoid_intrusions_top=False),
+                ],
+                spacing=12,
+            ),
+            key=f"step{self.step}",
+            padding=ft.Padding.only(left=PAGE_PADDING, right=PAGE_PADDING, top=20, bottom=16),
+        )
+        if self.shown:
+            self.control.update()
+
+
 def settings_sheet(app: App) -> ft.BottomSheet:
     t = app.t
     language = choice(
@@ -2722,13 +3076,20 @@ def settings_sheet(app: App) -> ft.BottomSheet:
             width=300,
         )
 
+    def notify_time(kind: str, at: clock) -> ft.Container:
+        return ft.Container(
+            time_button(app, at, lambda value: app.page.run_task(app.set_notify_time, kind, value)), width=300,
+        )
+
     notifications = ft.Column(
         [
             heading("settings.notifications"),
             notify_switch("morning", app.morning == "on",
                           lambda e: app.page.run_task(app.set_notifications, e.control.value, None)),
+            notify_time("morning", app.morning_at),
             notify_switch("alert", app.alerts == "on",
                           lambda e: app.page.run_task(app.set_notifications, None, e.control.value)),
+            notify_time("alert", app.alert_at),
         ],
         spacing=10,
         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
@@ -2737,6 +3098,7 @@ def settings_sheet(app: App) -> ft.BottomSheet:
     return ft.BottomSheet(
         bgcolor=CANVAS,
         show_drag_handle=True,
+        scrollable=True,
         content=ft.Container(
             padding=ft.Padding.only(left=20, right=20, bottom=28),
             content=ft.Column(
@@ -2813,6 +3175,8 @@ async def main(page: ft.Page):
     ):
         app.notifications = ftn.Notifications(android_default_icon=NOTIFY_ICON)  # registers with the page; used for the 8:00 message
     await app.load_settings()  # saved language and unit, before anything is drawn
+    if not app.onboarded:
+        await app.run_survey()  # first launch: language, unit and notification times
     app.show_loader()
     app.loading_step(0.25, "loading.step.info")
     app.build()
@@ -2821,8 +3185,8 @@ async def main(page: ft.Page):
     page.run_task(app.refresh_weather)
     page.run_task(app.refresh_forever)
     page.run_task(app.load_fires)
-    page.run_task(app.ping_forever)
     page.run_task(app.ask_on_start)
+    page.run_task(app.pulse_forever)
 
 
 if __name__ == "__main__":

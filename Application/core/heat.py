@@ -114,8 +114,10 @@ def fetch_fire_weather(lat: float = TBILISI[0], lon: float = TBILISI[1]) -> list
     wind_max = dict(zip(daily["time"], daily["wind_speed_10m_max"]))
     # Every hour's temperature per day, for the temperature change alerts
     hours_by_date: dict[str, list] = {}
+    wind_by_date: dict[str, list] = {}  # and the wind, for a morning message at any hour
     for i, stamp in enumerate(hourly["time"]):
         hours_by_date.setdefault(stamp[:10], []).append(hourly["temperature_2m"][i])
+        wind_by_date.setdefault(stamp[:10], []).append(hourly["wind_speed_10m"][i])
     # The weather at 8:00 each day, for the morning message
     morning = {
         stamp[:10]: (hourly["temperature_2m"][i], hourly["wind_speed_10m"][i])
@@ -150,6 +152,7 @@ def fetch_fire_weather(lat: float = TBILISI[0], lon: float = TBILISI[1]) -> list
                 "morning_temp": morning.get(date, (None, None))[0],  # at 8:00, for the morning message
                 "morning_wind": morning.get(date, (None, None))[1],
                 "hours": hours_by_date.get(date, []),  # temperature at 0:00, 1:00 ... 23:00
+                "wind_hours": wind_by_date.get(date, []),  # wind (km/h) at 0:00, 1:00 ... 23:00
                 "forecast": date >= today,
             }
         )

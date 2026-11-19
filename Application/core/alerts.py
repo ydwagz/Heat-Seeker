@@ -5,11 +5,11 @@ morning and cooling of every evening never counts; only a real change in the wea
 such as a cold front or a heat wave arriving.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 
 SHIFT_C = 6.0  # this much warmer or colder than at the same hour yesterday
-AWAKE_FROM, AWAKE_UNTIL = 9, 21  # alerts only between 9:00 and 21:00, never at night
-DAYS_AHEAD = 3  # how far ahead alerts are written
+AWAKE_FROM, AWAKE_UNTIL = 9, 21  # the daytime hours compared (night changes are ignored)
+DAYS_AHEAD = 3  # how far ahead alerts are written (days after today)
 
 
 def hourly_series(days: list[dict]) -> dict[datetime, float]:
@@ -26,25 +26,25 @@ def hourly_series(days: list[dict]) -> dict[datetime, float]:
     return series
 
 
-def temperature_shifts(series: dict[datetime, float], now: datetime, days_ahead: int = DAYS_AHEAD) -> list[dict]:
-    """Alerts for the coming days: at most one per day, at the first daytime hour after `now`
-    whose temperature differs from the same hour the day before by SHIFT_C or more.
+def daily_shifts(series: dict[datetime, float], now: datetime, days_ahead: int = DAYS_AHEAD) -> list[dict]:
+    """Days from today to `days_ahead` on which some daytime hour (AWAKE_FROM..AWAKE_UNTIL) will be
+    SHIFT_C or more warmer or colder than the same hour the day before. For each such day, the
+    hour with the biggest change. The warning itself goes out at the time the user picked.
 
-    Returns a list of {"when": datetime, "temp": deg C, "change": deg C (positive = warmer)}.
+    Returns a list of {"date": date, "peak": datetime, "temp": deg C, "change": deg C (+ = warmer)}.
     """
-    alerts = []
-    alerted_days = set()
-    end = now + timedelta(days=days_ahead)
-    for when in sorted(series):
-        if when <= now or when > end or when.date() in alerted_days:
-            continue
-        if not AWAKE_FROM <= when.hour <= AWAKE_UNTIL:
-            continue
-        yesterday = series.get(when - timedelta(days=1))
-        if yesterday is None:
-            continue
-        change = series[when] - yesterday
-        if abs(change) >= SHIFT_C:
-            alerts.append({"when": when, "temp": series[when], "change": change})
-            alerted_days.add(when.date())
-    return alerts
+    found = []
+    for offset in range(days_ahead + 1):
+        day = now.date() + timedelta(days=offset)
+        best = None
+        for hour in range(AWAKE_FROM, AWAKE_UNTIL + 1):
+            when = datetime.combine(day, time(hour))
+            yesterday = series.get(when - timedelta(days=1))
+            if when not in series or yesterday is None:
+                continue
+            change = series[when] - yesterday
+            if best is None or abs(change) > abs(best["change"]):
+                best = {"date": day, "peak": when, "temp": series[when], "change": change}
+        if best and abs(best["change"]) >= SHIFT_C:
+            found.append(best)
+    return found

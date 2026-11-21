@@ -2,6 +2,7 @@
 flet==1.1.2
 flet-desktop==1.1.2
 flet-notifications==1.1.2
+flet-map==1.1.2
 requests==2.34.2
 python-dotenv==1.2.4
 truststore==0.10.5

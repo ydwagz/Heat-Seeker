@@ -8,6 +8,7 @@ from pathlib import Path
 
 import flet as ft
 import flet.canvas as cv
+import flet_map as fm
 
 try:  # morning notifications; the app works without them (e.g. an older install)
     import flet_notifications as ftn
@@ -43,9 +44,12 @@ from core.nasa_firms import (
     fetch_fires,
     fetch_history,
     iter_fires_in_georgia,
+    look_up_address,
     nearby_site,
     place_name,
 )
+from core.orbits import fetch_tles, position, saved_tles, track
+from core.world_fires import WORLD_DAYS, big_world_fires
 import Testing
 from translations import (
     CITY_NAMES,
@@ -127,12 +131,6 @@ def georgian_for(weight) -> list[str]:
     """Fallback family for Georgian letters, in the same weight as the Latin text around them."""
     return [GEORGIAN + _WEIGHT_SUFFIX.get(weight, "")]
 
-# Soft elevation: 0 1px 3px rgba(0,0,0,.06), 0 4px 12px rgba(0,0,0,.04)
-SHADOW = [
-    ft.BoxShadow(blur_radius=3, offset=ft.Offset(0, 1), color=ft.Colors.with_opacity(0.06, "#000000")),
-    ft.BoxShadow(blur_radius=12, offset=ft.Offset(0, 4), color=ft.Colors.with_opacity(0.04, "#000000")),
-]
-
 # Heat risk bands, coolest to hottest: (level, text colour, upper bound of heat index in °F)
 RISK_BANDS = [  # the same green -> yellow -> orange -> red as the fire danger
     ("Safe", "#1E7A46", 80),
@@ -162,7 +160,7 @@ DANGER_COLORS = {  # one scale everywhere: green = low, yellow = moderate, orang
 
 # Prediction case icons, and a light tint for each case's card when it isn't selected
 SAFE_LEVELS = {"Very low", "Low"}
-CASE_ICONS = {"natural": "forest/sun_icon.png", "glass": "forest/glass_icon.png", "flammable": "forest/flammable_litter_icon.png"}
+CASE_ICONS = {"natural": "forest/sun_icon.png", "glass": "forest/broken_glass_icon.png", "flammable": "forest/cigarette_icon.png"}
 CASE_TINTS = {"natural": "#FFFBEB", "glass": "#EFF6FF", "flammable": "#FFF7ED"}
 
 # Built-in Georgian cities: (English name, lat, lon, English region)
@@ -178,6 +176,10 @@ GEORGIAN_CITIES = [
 ]
 
 HOME, FIRE_SPREAD, FIRES_HAPPENING = 0, 1, 2
+SIDE_COLUMN = 88  # Home weather card: width of the temperature and picture columns either side of the gauge
+NAV_HEIGHT = 66  # the floating glass tab bar
+NAV_GAP = 10  # space under it (above the phone's own navigation bar)
+NAV_SPACE = NAV_HEIGHT + NAV_GAP  # how much of each screen's bottom the bar covers
 
 
 # ---------------------------------------------------------------------------
@@ -343,6 +345,69 @@ def parse_clock(value: str | None, default: clock) -> clock:
         return default
 
 
+SHIFT_CHOICES = (3, 4, 5, 6, 7, 8, 10, 12)  # degrees C the user can pick for temperature alerts
+
+
+def parse_shift(value: str | None, default: float) -> float:
+    try:
+        degrees = float(value or "")
+    except ValueError:
+        return default
+    return degrees if 1 <= degrees <= 20 else default
+
+
+def shift_text(app: "App", degrees: float) -> str:
+    """A temperature difference in the app's unit: 7 degC -> '7°' or '13°' (F)."""
+    return f"{degrees * (1.8 if app.unit == 'F' else 1):.0f}°"
+
+
+def shift_button(app: "App", degrees: float, on_pick, enabled: bool = True) -> ft.Container:
+    """'Temperature  7° >' : opens a small window to pick how big a change triggers an alert."""
+    t = app.t
+    label = display(shift_text(app, degrees), size=22, color=INK, data=degrees)  # data: the chosen degrees C
+
+    def choose(value: float):
+        app.page.pop_dialog()
+        label.value, label.data = shift_text(app, value), value
+        app.page.update()
+        on_pick(value)
+
+    def open_picker(e):
+        current = label.data
+        chips = [
+            ft.Container(
+                display(shift_text(app, c), size=22, color=CARD if c == current else INK),
+                width=64, height=52, border_radius=12, alignment=ft.Alignment.CENTER,
+                bgcolor=FOREST if c == current else PANEL, ink=True,
+                on_click=lambda e, c=c: choose(c),
+            )
+            for c in SHIFT_CHOICES
+        ]
+        app.page.show_dialog(ft.AlertDialog(
+            bgcolor=CANVAS,
+            shape=ft.RoundedRectangleBorder(radius=18),
+            title=display(t("notify.shift_pick"), size=24, text_align=ft.TextAlign.LEFT),
+            content=ft.Container(ft.Row(chips, wrap=True, spacing=10, run_spacing=10), width=300),
+            actions=[ft.TextButton(t("notify.cancel"), on_click=lambda e: app.page.pop_dialog())],
+        ))
+
+    return ft.Container(
+        ft.Row(
+            [
+                ft.Icon(ft.CupertinoIcons.THERMOMETER, size=20, color=FOREST),
+                ft.Container(text(t("notify.shift"), size=14, color=MUTED, text_align=ft.TextAlign.LEFT), expand=True),
+                label,
+                ft.Icon(ft.CupertinoIcons.CHEVRON_RIGHT, size=16, color=FAINT),
+            ],
+            spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        on_click=open_picker if enabled else None,
+        opacity=1.0 if enabled else 0.4,
+        bgcolor=PANEL, border_radius=12,
+        padding=ft.Padding.symmetric(horizontal=12, vertical=6),
+    )
+
+
 def clock_text(at: clock) -> str:
     return f"{at.hour:02d}:{at.minute:02d}"
 
@@ -408,9 +473,9 @@ def forest_symbol(symbol: str, size: int, shade: int = 0) -> ft.Control | None:
     if symbol == ASH:
         return ft.Icon(ft.Icons.PARK, color=BURNED, size=size * 0.82)  # charred tree
     if symbol == GLASS:
-        return image("forest/glass_icon.png", size * 0.5, size * 0.72)
-    if symbol == FLAMMABLE:
-        return image("forest/flammable_litter_icon.png", size * 0.66, size * 0.74)
+        return image(CASE_ICONS["glass"], size * 0.8, size * 0.8)
+    if symbol == FLAMMABLE:  # a dropped cigarette butt
+        return image(CASE_ICONS["flammable"], size * 0.98, size * 0.98)
     return None
 
 
@@ -587,8 +652,16 @@ class App:
         self.notifications = None  # the notifications service, on phones only
         # When the two notifications arrive (the user picks them in the survey or Settings)
         self.morning_at = clock(MORNING_HOUR, 0)
-        self.alert_at = clock(MORNING_HOUR, 0)
+        self.alert_shift = SHIFT_C  # degrees (C) of change, compared with the day before, that trigger an alert
         self.onboarded = False  # the first-launch survey has been answered
+        self.peeked: set[int] = set()  # screens that already did their "there's more below" nudge
+        # Big fires around the world (for the zoomed-out globe) and the fire-spotting satellites
+        self.world = {"status": "idle", "groups": []}  # status: idle | loading | done | error
+        self.world_places: dict = {}  # place names looked up for tapped world fires
+        try:
+            self.satellites = saved_tles()  # replaced by today's orbits once they arrive
+        except Exception:
+            self.satellites = []
         self.asked_in_survey = False  # permission was just asked at the end of the survey
 
     # --- Saved settings ---------------------------------------------------------
@@ -601,14 +674,14 @@ class App:
             alerts = await asyncio.wait_for(self.prefs.get("alerts"), 3)
             allowed = await asyncio.wait_for(self.prefs.get("notify_allowed"), 3)
             morning_time = await asyncio.wait_for(self.prefs.get("morning_time"), 3)
-            alert_time = await asyncio.wait_for(self.prefs.get("alert_time"), 3)
+            alert_shift = await asyncio.wait_for(self.prefs.get("alert_shift"), 3)
             onboarded = await asyncio.wait_for(self.prefs.get("onboarded"), 3)
         except Exception:
             self.onboarded = True  # nothing could be saved either: don't show the survey every time
             return  # storage unavailable or too slow: keep the defaults
         self.onboarded = onboarded == "yes"
         self.morning_at = parse_clock(morning_time, self.morning_at)
-        self.alert_at = parse_clock(alert_time, self.alert_at)
+        self.alert_shift = parse_shift(alert_shift, self.alert_shift)
         if morning in ("on", "off"):
             self.morning = morning
         if alerts in ("on", "off"):
@@ -638,12 +711,15 @@ class App:
         self.page.update()
 
     async def set_notify_time(self, kind: str, at: clock):
-        """A new time for the morning message ("morning") or the temperature warning ("alert")."""
-        if kind == "morning":
-            self.morning_at = at
-        else:
-            self.alert_at = at
-        await self.save_setting(f"{kind}_time", clock_text(at))
+        """A new time for the morning message."""
+        self.morning_at = at
+        await self.save_setting("morning_time", clock_text(at))
+        await self.schedule_notifications()
+
+    async def set_alert_shift(self, degrees: float):
+        """How many degrees warmer or colder than the day before trigger a temperature alert."""
+        self.alert_shift = degrees
+        await self.save_setting("alert_shift", f"{degrees:g}")
         await self.schedule_notifications()
 
     # --- Language helpers ----------------------------------------------------
@@ -783,6 +859,35 @@ class App:
         if self.loader:
             loader, self.loader = self.loader, None
             self.page.run_task(loader.finish)
+            self.peek(self.screen, delay=0.9)  # once the loading screen has faded
+
+    def peek(self, index: int, delay: float = 0.0):
+        """The first time each screen is shown (per start), nudge it to show there is more below."""
+        if index in self.peeked or not self.views:
+            return
+        self.peeked.add(index)
+        hint = self.views.hints[index]
+
+        async def run():
+            await asyncio.sleep(delay)
+            await hint.peek()
+        self.page.run_task(run)
+
+    async def bob_forever(self):
+        """Move the arrow of a visible "More below" pill gently down and up."""
+        down = True
+        while True:
+            await asyncio.sleep(0.7)
+            if not self.views:
+                continue
+            hint = self.views.hints[self.screen]
+            if hint.control.visible:
+                hint.bob(down)
+                down = not down
+                try:
+                    hint.arrow.update()
+                except Exception:
+                    pass
 
     async def refresh_forever(self):
         """Fetch the live weather again every 15 minutes; the prediction follows it."""
@@ -993,16 +1098,16 @@ class App:
             "alert.body_up" if up else "alert.body_down",
             temp=f"{to_unit(shift['temp'], self.unit):.0f}°{self.unit}",
             change=f"{change:.0f}",
-            time=f"{shift['peak']:%H:%M}",
         )
         return t("alert.title_up" if up else "alert.title_down", city=self.city_name()), body
 
     async def schedule_alerts(self):
         """Warn when it will be much warmer or colder than at the same hour the day before.
 
-        One warning per such day, at the time the user picked (8:00 unless changed). Like the
-        morning message, they are written ahead from the hourly forecast (no Python runs in the
-        background) and rewritten whenever the forecast, place, language, unit or time changes.
+        At most one per day, at the first daytime hour that is the chosen number of degrees
+        (7 unless changed) warmer or colder than the same hour the day before. Like the morning
+        message, they are written ahead from the hourly forecast (no Python runs in the
+        background) and rewritten whenever the forecast, place, language, unit or threshold changes.
         """
         if not self.can_notify() or self.alerts != "on" or not self.fire_days or not self.weather:
             return
@@ -1011,12 +1116,8 @@ class App:
         local_now = datetime.strptime(self.weather["time"], "%Y-%m-%dT%H:%M")
         series = hourly_series(self.fire_days[-(ALERT_SLOTS + 8):])
         pictures = {d["date"]: day_icon_name(d) for d in self.fire_days}
-        upcoming = []
-        for shift in daily_shifts(series, local_now):
-            when = datetime.combine(shift["date"], self.alert_at)
-            if when > local_now:  # today's time may already have passed
-                upcoming.append((when, shift))
-        for i, (when, shift) in enumerate(upcoming[:ALERT_SLOTS]):
+        shifts = daily_shifts(series, local_now, shift_c=self.alert_shift)
+        for i, (when, shift) in enumerate((s["when"], s) for s in shifts[:ALERT_SLOTS]):
             title, body = self.alert_text(shift)
             picture = pictures.get(f"{shift['date']:%Y-%m-%d}", "weather_sun.png")
             if not await self.post(ALERT_ID + i, when, title, body, "alert", picture):
@@ -1031,9 +1132,47 @@ class App:
         finally:
             self._loading_fires = False
 
+    async def load_world(self):
+        """Big fires around the world (last 48 h) and today's satellite orbits, for the globe."""
+        if self.world["status"] == "loading":
+            return
+        self.world = {"status": "loading", "groups": []}
+        try:
+            if Testing.TESTING:
+                detections = Testing.test_world_fires()
+            else:
+                detections = await asyncio.to_thread(fetch_fires, "world", WORLD_DAYS)
+            groups = await asyncio.to_thread(big_world_fires, detections)
+            # Inside Georgia the Georgian rules apply (every fire, the factory list), not these
+            groups = [g for g in groups if not in_georgia(g["lat"], g["lon"])]
+            self.world = {"status": "done", "groups": groups}
+        except Exception:
+            self.world = {"status": "error", "groups": []}
+        if not Testing.TESTING:
+            try:
+                self.satellites = await asyncio.to_thread(fetch_tles)
+            except Exception:
+                pass
+        if self.views:
+            self.views.fires.render()
+            self.page.update()
+
+    async def orbit_forever(self):
+        """While Fires is open, move the satellites along every few seconds."""
+        while True:
+            await asyncio.sleep(8)
+            if not self.views or self.screen != FIRES_HAPPENING:
+                continue
+            self.views.fires.fire_map.render_satellites()
+            try:
+                self.views.fires.fire_map.map.update()
+            except Exception:
+                pass
+
     async def _load_fires(self):
         self.fires = {"status": "loading", "total": 0, "groups": {}}
         self._render_fires()
+        self.page.run_task(self.load_world)
         try:
             detections = Testing.test_fires() if Testing.TESTING else await asyncio.to_thread(fetch_fires)
         except Exception:
@@ -1103,7 +1242,7 @@ class App:
         grow = ft.Animation(duration=1600, curve=ft.AnimationCurve.EASE_OUT)
         reset = ft.Animation(duration=0)
         while True:
-            rings = self.views.fires.rings if self.views else []
+            rings = self.views.fires.fire_map.rings if self.views else []
             if self.screen != FIRES_HAPPENING or not rings:
                 await asyncio.sleep(0.5)
                 continue
@@ -1190,7 +1329,7 @@ class WeatherPanel:
         t = app.t
         self.degrees = display("–", size=72, text_align=ft.TextAlign.LEFT, style=ft.TextStyle(height=1.0))
         self.picture = ft.Container(width=64, height=64, alignment=ft.Alignment.CENTER)
-        self.feels = text("", size=16, color=MUTED, text_align=ft.TextAlign.LEFT)
+        self.feels = text("", size=13, color=MUTED, text_align=ft.TextAlign.LEFT)
         self.heat_label = text("", size=16, weight=ft.FontWeight.W_600)
         self.heat_pill = pill(self.heat_label, FOREST, MINT, ft.CupertinoIcons.THERMOMETER)
         self.heat_pill.visible = False
@@ -1216,25 +1355,26 @@ class WeatherPanel:
         )
         # The time of the reading sits under the picture, so it costs no extra line
         picture = ft.Column(
-            [self.picture, ft.Row([ft.Icon(ft.CupertinoIcons.ARROW_CLOCKWISE, color=FAINT, size=12), self.updated],
-                                  spacing=3, tight=True)],
+            [self.picture, self.updated],
             spacing=2, tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
         )
+        # Three columns: temperature with feels-like under it; the gauge; the weather picture with the
+        # time of the reading under it. The heat pill is centred on its own line below, so a long
+        # label ("Extreme caution") is never cut off.
         top = ft.Row(
             [
-                ft.Container(self.degrees, width=94),
+                ft.Column([self.degrees, self.feels], spacing=2, tight=True, width=SIDE_COLUMN),
                 ft.Container(sign.control, expand=True, alignment=ft.Alignment.CENTER),
-                picture,
+                ft.Container(picture, width=SIDE_COLUMN, alignment=ft.Alignment.TOP_CENTER),
             ],
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            vertical_alignment=ft.CrossAxisAlignment.START,
             spacing=4,
         )
         # Placed in the Home card by Views, above the fire cases
         self.content = ft.Column(
             [
                 top,
-                ft.Row([self.feels, self.heat_pill], spacing=10, wrap=True, run_spacing=6,
-                       vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                ft.Row([self.heat_pill], alignment=ft.MainAxisAlignment.CENTER),
                 stats,
             ],
             spacing=10,
@@ -1253,6 +1393,8 @@ class WeatherPanel:
             return
         risk = heat_risk_checker(w["temperature_2m"], w["relative_humidity_2m"])
         self.degrees.value = f"{to_unit(w['temperature_2m'], app.unit):.0f}°"
+        # Fits the side column: "9°" big, "38°" a little smaller, "104°" or "-12°" smaller again
+        self.degrees.size = {2: 72, 3: 68}.get(len(self.degrees.value), 52)
         self.feels.value = t("weather.feels_only", temp=f"{to_unit(risk['hi_c'], app.unit):.0f}")
         self.heat_label.value = t(f"risk.{risk['level']}")
         self.heat_label.color = RISK_COLORS[risk["level"]]
@@ -1845,29 +1987,8 @@ def _data(name: str, default=None):
 
 
 GEORGIA = _data("georgia_outline.json")  # land border + real coastline, [lon, lat]
-RIVERS = _data("georgia_rivers.json", {"rivers": []})["rivers"]
-ELEVATION = _data("georgia_elevation.json")  # optional; without it the map has no relief shading
-MAJOR_RIVERS = {"Mtkvari", "Rioni", "Enguri", "Alazani"}
-
-# (English name, lat, lon, label side, label nudge up in px). Tbilisi's label sits left, clear of the
-# fire-prone east; Batumi's sits a little higher so it doesn't run along the Turkish border.
-MAP_CITIES = [
-    ("Tbilisi", 41.7151, 44.8271, "left", 0),
-    ("Kutaisi", 42.2679, 42.6946, "right", 0),
-    ("Batumi", 41.6168, 41.6367, "left", 0),  # over the sea, clear of Tbilisi's label on narrow maps
-]
-CITY_LABEL_WIDTH = 72
-
-# Map colours: flat, light land on a white card, soft blue sea
-MAP_BG = "#EEF1F4"  # neighbouring countries: grey, so Georgia's white land stands out
-MAP_SEA = "#C9DFF2"
-MAP_LAND = "#FFFFFF"
-MAP_BORDER = "#1F2937"
-MAP_RIVER = "#4F8FCB"
-RELIEF_INK = "#1F2937"
-
-# Equirectangular projection fitted to Georgia's outline; longitude is squeezed by
-# cos(latitude) so the country keeps its real proportions. The canvas fills the card.
+# Map box size: Georgia's proportions at the card's width (the satellite map is a little taller)
+MAP_BG = "#EEF1F4"
 MAP_WIDTH = WINDOW_WIDTH - 2 * PAGE_PADDING - 26
 MAP_PAD_X = 14
 MAP_PAD_Y = 26
@@ -1878,242 +1999,16 @@ LON_SQUEEZE = math.cos(math.radians((LAT_MIN + LAT_MAX) / 2))
 MAP_SCALE = (MAP_WIDTH - 2 * MAP_PAD_X) / ((LON_MAX - LON_MIN) * LON_SQUEEZE)
 MAP_HEIGHT = round((LAT_MAX - LAT_MIN) * MAP_SCALE + 2 * MAP_PAD_Y)
 
-# Neighbouring coasts (lat, lon) so the Black Sea reads as a sea, not a gap in the map
-RUSSIAN_COAST = [(43.58, 39.72), (43.43, 39.92)]  # Sochi, Adler -> Psou mouth
-TURKISH_COAST = [(41.39, 41.42), (41.35, 41.31), (41.27, 41.14), (41.19, 40.99), (41.18, 40.88), (41.09, 40.73),
-                 (41.02, 40.52), (40.95, 40.27)]  # Hopa ... Of
-
-
-def map_xy(lat: float, lon: float) -> tuple[float, float]:
-    x = MAP_PAD_X + (lon - LON_MIN) * LON_SQUEEZE * MAP_SCALE
-    y = MAP_PAD_Y + (LAT_MAX - lat) * MAP_SCALE
-    return x, y
-
-
-def in_georgia(lon: float, lat: float) -> bool:
-    poly, hit = GEORGIA["outline"], False
-    j = len(poly) - 1
-    for i in range(len(poly)):
-        xi, yi = poly[i]
-        xj, yj = poly[j]
-        if (yi > lat) != (yj > lat) and lon < (xj - xi) * (lat - yi) / (yj - yi) + xi:
-            hit = not hit
-        j = i
-    return hit
-
-
-def _relief() -> list[tuple[float, float, float, float, float]]:
-    """Hill shading from the elevation grid, lit from the north-west, as (x, y, w, h, opacity)
-    rectangles; neighbouring cells in a row with the same shade are merged into one."""
-    if not ELEVATION:
-        return []
-    step = ELEVATION["step"]
-    raw = {
-        tuple(float(v) for v in key.split(",")): h for key, h in ELEVATION["heights"].items() if h is not None
-    }
-    # The grid holds single-point samples, which look speckled; a 3x3 weighted average
-    # (1-2-1 in each direction) smooths them into broad ridges and valleys.
-    heights = {}
-    for lat, lon in raw:
-        total = weight = 0.0
-        for dy, wy in ((-1, 1), (0, 2), (1, 1)):
-            for dx, wx in ((-1, 1), (0, 2), (1, 1)):
-                h = raw.get((round(lat + dy * step, 3), round(lon + dx * step, 3)))
-                if h is not None:
-                    total += h * wy * wx
-                    weight += wy * wx
-        heights[(lat, lon)] = total / weight
-    get = lambda lat, lon, default: heights.get((round(lat, 3), round(lon, 3)), default)  # noqa: E731
-    dy_m = step * 111_200
-    light = (-0.5, 0.5, math.sqrt(0.5))  # x east, y north, z up: azimuth 315°, altitude 45°
-    cell_w, cell_h = step * LON_SQUEEZE * MAP_SCALE, step * MAP_SCALE
-    rows: dict[float, list[tuple[float, float]]] = {}
-    for (lat, lon), h in heights.items():
-        if h is None or not in_georgia(lon, lat):
-            continue
-        dx_m = dy_m * math.cos(math.radians(lat))
-        dzdx = (get(lat, lon + step, h) - get(lat, lon - step, h)) / (2 * dx_m) * 2  # 2x exaggeration
-        dzdy = (get(lat + step, lon, h) - get(lat - step, lon, h)) / (2 * dy_m) * 2
-        n = math.sqrt(dzdx * dzdx + dzdy * dzdy + 1)
-        lit = (-dzdx * light[0] - dzdy * light[1] + light[2]) / n
-        # shadowed slopes darken; higher ground gets a faint grey tint so ranges read at a glance
-        alpha = min(max((0.71 - lit) * 0.55, 0), 0.24) + min(max(h, 0) / 4000, 1) * 0.12
-        alpha = round(alpha / 0.012) * 0.012
-        if alpha >= 0.012:
-            rows.setdefault(lat, []).append((lon, alpha))
-    rects = []
-    for lat, cells in rows.items():
-        cells.sort()
-        run_start, run_end, run_alpha = None, None, None
-        for lon, alpha in cells + [(None, None)]:
-            if run_start is not None and (lon is None or alpha != run_alpha or round(lon - run_end, 3) > step):
-                x0, y = map_xy(lat, run_start)
-                x1, _ = map_xy(lat, run_end)
-                # whole-pixel edges: neighbouring patches meet exactly, with no seams or overlaps
-                left, right = round(x0 - cell_w / 2), round(x1 + cell_w / 2)
-                top, bottom = round(y - cell_h / 2), round(y + cell_h / 2)
-                rects.append((left, top, right - left, bottom - top, run_alpha))
-                run_start = None
-            if lon is None:
-                break
-            if run_start is None:
-                run_start, run_alpha = lon, alpha
-            run_end = lon
-    return rects
-
-
-RELIEF = _relief()
-
 
 def fit_map(width: float):
-    """Size the map to the screen: the projection, the map height and the terrain shading all
-    follow the map width, so narrow phones get a smaller map instead of a cropped one."""
-    global MAP_WIDTH, MAP_SCALE, MAP_HEIGHT, RELIEF
+    """Size the map box to the screen, so narrow phones get a smaller map instead of a cropped one."""
+    global MAP_WIDTH, MAP_SCALE, MAP_HEIGHT
     width = round(width)
     if width == MAP_WIDTH:
         return
     MAP_WIDTH = width
     MAP_SCALE = (MAP_WIDTH - 2 * MAP_PAD_X) / ((LON_MAX - LON_MIN) * LON_SQUEEZE)
     MAP_HEIGHT = round((LAT_MAX - LAT_MIN) * MAP_SCALE + 2 * MAP_PAD_Y)
-    RELIEF = _relief()
-
-
-def _path(points: list[tuple[float, float]], close: bool = False) -> list:
-    elements = [cv.Path.MoveTo(*points[0]), *[cv.Path.LineTo(x, y) for x, y in points[1:]]]
-    return elements + [cv.Path.Close()] if close else elements
-
-
-def georgia_map(app: App) -> ft.Stack:
-    """Georgia with the Black Sea, relief shading, major rivers and three cities. Pins are added
-    to the returned Stack."""
-    land = _path([map_xy(lat, lon) for lon, lat in GEORGIA["outline"]], close=True)
-    far_west = (MAP_PAD_X - 400) / (LON_SQUEEZE * MAP_SCALE) + LON_MIN  # well past the card's left edge
-    sea_points = (
-        [(44.6, far_west), *RUSSIAN_COAST]
-        + [(lat, lon) for lon, lat in GEORGIA["coast"]]
-        + [*TURKISH_COAST, (40.2, 40.27), (40.2, far_west)]
-    )
-    sea = _path([map_xy(lat, lon) for lat, lon in sea_points], close=True)
-    stroke = lambda color, width: ft.Paint(  # noqa: E731
-        color=color, style=ft.PaintingStyle.STROKE, stroke_width=width,
-        stroke_join=ft.StrokeJoin.ROUND, stroke_cap=ft.StrokeCap.ROUND,
-    )
-    shapes = [
-        cv.Path(sea, paint=ft.Paint(color=MAP_SEA, style=ft.PaintingStyle.FILL)),
-        cv.Shadow(land, color=ft.Colors.with_opacity(0.35, "#000000"), elevation=3),
-        cv.Path(land, paint=ft.Paint(color=MAP_LAND, style=ft.PaintingStyle.FILL)),
-        *[
-            cv.Rect(x, y, w, h, paint=ft.Paint(color=ft.Colors.with_opacity(a, RELIEF_INK), anti_alias=False))
-            for x, y, w, h, a in RELIEF
-        ],
-    ]
-    for river in RIVERS:
-        width = 1.7 if river["en"] in MAJOR_RIVERS else 1.1
-        for line in river["lines"]:
-            shapes.append(cv.Path(_path([map_xy(lat, lon) for lon, lat in line]), paint=stroke(MAP_RIVER, width)))
-    shapes.append(cv.Path(land, paint=stroke(MAP_BORDER, 1.5)))
-
-    labels = []
-    for name, lat, lon, side, nudge in MAP_CITIES:
-        x, y = map_xy(lat, lon)
-        shapes.append(cv.Circle(x, y, 4.5, paint=ft.Paint(color=CARD)))
-        shapes.append(cv.Circle(x, y, 2.8, paint=ft.Paint(color=INK)))
-        left = x + 7 if side == "right" else x - 7 - CITY_LABEL_WIDTH
-        align = ft.TextAlign.LEFT if side == "right" else ft.TextAlign.RIGHT
-        labels.append(
-            ft.Text(
-                app.city_name(name), size=12, color=INK, weight=ft.FontWeight.W_500,
-                font_family=font_for(ft.FontWeight.W_500), font_family_fallback=georgian_for(ft.FontWeight.W_500),
-                left=left, top=y - 9 - nudge, width=CITY_LABEL_WIDTH, text_align=align,
-            )
-        )
-    country = ft.Text(
-        app.t("map.country"), size=15, color=MAP_BORDER, weight=ft.FontWeight.W_600,
-        font_family=font_for(ft.FontWeight.W_600), font_family_fallback=georgian_for(ft.FontWeight.W_600),
-        style=ft.TextStyle(letter_spacing=1.2),
-        right=16, top=14,
-    )
-    return ft.Stack(
-        [cv.Canvas(shapes, width=MAP_WIDTH, height=MAP_HEIGHT), *labels, country],
-        width=MAP_WIDTH,
-        height=MAP_HEIGHT,
-        clip_behavior=ft.ClipBehavior.NONE,
-    )
-
-
-def fire_pin(lat: float, lon: float, mark: dict, tooltip: str, on_click=None) -> tuple[ft.Control, ft.Container]:
-    """A round dot on the fire: yellow, orange or red and bigger for a hotter, wider fire, paler
-    once it is more than a day old (see core/fire_marks.py). A thin ring in the same colour
-    softly pulses out of it (App.pulse_forever). Returns (dot, ring)."""
-    x, y = map_xy(lat, lon)
-    size = mark["size"]
-    box = size + 24  # a bigger tap target than the dot itself
-    centre = box / 2
-    ring = ft.Container(
-        width=size, height=size, border_radius=size / 2,
-        border=ft.Border.all(2, mark["color"]), opacity=0.0, scale=1.0,
-        left=centre - size / 2, top=centre - size / 2,
-    )
-    dot = ft.Container(
-        width=size, height=size, border_radius=size / 2,
-        bgcolor=mark["color"], opacity=mark["opacity"],
-        border=ft.Border.all(1.5, CARD),
-        shadow=ft.BoxShadow(blur_radius=4, offset=ft.Offset(0, 1), color=ft.Colors.with_opacity(0.30, "#000000")),
-        left=centre - size / 2, top=centre - size / 2,
-    )
-    pin = ft.Container(
-        ft.Stack([ring, dot], width=box, height=box, clip_behavior=ft.ClipBehavior.NONE),
-        width=box, height=box, left=x - centre, top=y - centre,
-        on_click=on_click, tooltip=None if on_click else tooltip,
-    )
-    return pin, ring
-
-
-TIP_WIDTH = 188
-TIP_HEIGHT = 96  # about; used only to keep the box inside the map
-
-
-def fire_tip(app: App, group: dict, on_close) -> ft.Control:
-    """Small box on the map next to a tapped fire: how big it is, where, when, and the numbers."""
-    t = app.t
-    fire, mark = group["fire"], fire_mark_of(group)
-    x, y = map_xy(float(fire["latitude"]), float(fire["longitude"]))
-    gap = mark["size"] / 2 + 8
-    left = min(max(6, x - TIP_WIDTH / 2), MAP_WIDTH - TIP_WIDTH - 6)
-    below = y + gap + TIP_HEIGHT < MAP_HEIGHT - 4
-    top = y + gap if below else max(4, y - gap - TIP_HEIGHT)
-    facts = [t("fires.power", power=f"{group.get('frp_max', float(fire['frp'])):.1f}")]
-    if group["count"] > 1:
-        facts.append(t("fires.seen_times", count=group["count"]))
-    left_align = ft.TextAlign.LEFT
-    return ft.Container(
-        ft.Column(
-            [
-                ft.Row(
-                    [
-                        ft.Container(width=10, height=10, border_radius=5, bgcolor=mark["color"]),
-                        ft.Container(text(t(f"fires.level.{mark['level']}"), size=13, weight=ft.FontWeight.W_700,
-                                          color=INK, text_align=left_align), expand=True),
-                        ft.Icon(ft.CupertinoIcons.XMARK, size=14, color=FAINT),
-                    ],
-                    spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                ),
-                text(place_name(fire["address"]), size=13, color=INK, weight=ft.FontWeight.W_600, text_align=left_align),
-                text(app.when(detected_at(fire)), size=12, color=MUTED, text_align=left_align),
-                text(" · ".join(facts), size=11.5, color=MUTED, text_align=left_align),
-            ],
-            spacing=2, tight=True,
-        ),
-        width=TIP_WIDTH, left=left, top=top,
-        bgcolor=CARD, border_radius=12, border=ft.Border.all(1, LINE),
-        padding=ft.Padding.symmetric(horizontal=10, vertical=8),
-        shadow=ft.BoxShadow(blur_radius=12, offset=ft.Offset(0, 3), color=ft.Colors.with_opacity(0.22, "#000000")),
-        on_click=on_close,
-    )
-
-
-def fire_key(group: dict) -> tuple[str, str]:
-    return group["fire"]["latitude"], group["fire"]["longitude"]
 
 
 def fire_mark_of(group: dict) -> dict:
@@ -2129,17 +2024,6 @@ def real_fires(groups: dict) -> list[dict]:
 
 def industrial_spots(groups: dict) -> list[dict]:
     return [g for g in groups.values() if g.get("industrial")]
-
-
-def heat_pin(lat: float, lon: float, tooltip: str) -> ft.Control:
-    """A small grey square for likely industrial heat: shown, but not pinging like a fire,
-    and square so it isn't mistaken for a round city dot."""
-    x, y = map_xy(lat, lon)
-    size = 11
-    return ft.Container(
-        width=size, height=size, border_radius=2.5, bgcolor="#4B5563", border=ft.Border.all(1.5, CARD), shadow=SHADOW,
-        left=x - size / 2, top=y - size / 2, tooltip=tooltip,
-    )
 
 
 def detected_at(fire: dict) -> datetime:
@@ -2218,7 +2102,7 @@ def map_legend(app: App) -> ft.Control:
                           for level, d in (("small", 8), ("medium", 11), ("large", 14))],
                          spacing=3, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER), "map.legend_fire"),
             entry(ft.Container(width=10, height=10, border_radius=2.5, bgcolor="#4B5563"), "map.legend_industrial"),
-            entry(ft.Container(width=8, height=8, border_radius=4, bgcolor=INK), "map.legend_city"),
+            entry(ft.Icon(ft.Icons.SATELLITE_ALT, size=14, color="#16324F"), "map.legend_satellite"),
         ],
         spacing=14,
         run_spacing=4,
@@ -2236,16 +2120,319 @@ def industrial_card(app: App, group: dict) -> ft.Control:
     )
 
 
+GEORGIA_CENTRE = fm.MapLatitudeLongitude(42.2, 43.4)
+GEORGIA_ZOOM = 5.75  # all of Georgia fits the map box
+SATELLITE_LINE = "#9CC9FF"
+INDUSTRIAL_GREY = "#9CA3AF"
+# Free satellite photos of the Earth with country borders and place names on top (Esri)
+IMAGERY_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+LABELS_URL = ("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/"
+              "World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}")
+
+
+def in_georgia(lat: float, lon: float) -> bool:
+    """Point-in-polygon test against Georgia's outline."""
+    ring = GEORGIA["outline"]
+    inside = False
+    j = len(ring) - 1
+    for i in range(len(ring)):
+        xi, yi = ring[i]
+        xj, yj = ring[j]
+        if (yi > lat) != (yj > lat) and lon < (xj - xi) * (lat - yi) / ((yj - yi) or 1e-12) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def map_dot(mark: dict) -> tuple[ft.Control, ft.Container, float]:
+    """A Georgian fire on the map: the coloured dot with its pulsing ring. Returns
+    (control, ring, box size)."""
+    size = mark["size"]
+    box = size + 24  # a bigger tap target than the dot itself
+    ring = ft.Container(
+        width=size, height=size, border_radius=size / 2,
+        border=ft.Border.all(2, mark["color"]), opacity=0.0, scale=1.0,
+        left=12, top=12,
+    )
+    dot = ft.Container(
+        width=size, height=size, border_radius=size / 2,
+        bgcolor=mark["color"], opacity=mark["opacity"], border=ft.Border.all(1.5, CARD),
+        shadow=ft.BoxShadow(blur_radius=4, offset=ft.Offset(0, 1), color=ft.Colors.with_opacity(0.4, "#000000")),
+        left=12, top=12,
+    )
+    control = ft.Container(ft.Stack([ring, dot], width=box, height=box, clip_behavior=ft.ClipBehavior.NONE),
+                           width=box, height=box)
+    return control, ring, box
+
+
+def orbit_lines(points: list[tuple[float, float, float]]) -> list[list[fm.MapLatitudeLongitude]]:
+    """An orbit as map lines, cut where it crosses the date line so it doesn't streak across."""
+    lines, line, last_lon = [], [], None
+    for lat, lon, _ in points:
+        if last_lon is not None and abs(lon - last_lon) > 180:
+            if len(line) > 1:
+                lines.append(line)
+            line = []
+        line.append(fm.MapLatitudeLongitude(lat, lon))
+        last_lon = lon
+    if len(line) > 1:
+        lines.append(line)
+    return lines
+
+
+class FireMap:
+    """The map on the Fires screen: real satellite photos of the Earth (smooth pinch, drag,
+    + and −), opening on Georgia. It shows Georgia's fires (all of them), the big fires
+    everywhere else (same rules, small ones abroad left out), likely industrial heat in grey,
+    and the five fire-spotting satellites where they are now, with the rest of their orbit."""
+
+    def __init__(self, app: App):
+        self.app = app
+        t = app.t
+        self.height = MAP_HEIGHT + 64
+        self.zoom = GEORGIA_ZOOM
+        self.rings: list[ft.Container] = []  # Georgian dots, pulsed by App.pulse_forever
+        self.targets: list[tuple[float, float, dict, bool]] = []  # (lat, lon, group, georgian) for taps
+        self.open_key = None
+
+        self.orbit_layer = fm.PolylineLayer(polylines=[])
+        self.world_layer = fm.CircleLayer(circles=[])
+        self.georgia_layer = fm.MarkerLayer(markers=[])
+        self.satellite_layer = fm.MarkerLayer(markers=[])
+        self.map = fm.Map(
+            expand=True,
+            initial_center=GEORGIA_CENTRE,
+            initial_zoom=GEORGIA_ZOOM,
+            min_zoom=1.5,
+            max_zoom=17,
+            bgcolor="#0A1424",
+            interaction_configuration=fm.InteractionConfiguration(
+                flags=fm.InteractionFlag.ALL & ~fm.InteractionFlag.ROTATE,
+            ),
+            on_tap=self.tap,
+            animation_duration=ft.Duration(milliseconds=250),
+            layers=[
+                fm.TileLayer(url_template=IMAGERY_URL, max_native_zoom=18,
+                             user_agent_package_name="com.heatseeker.heat_seeker"),
+                fm.TileLayer(url_template=LABELS_URL, max_native_zoom=13,
+                             user_agent_package_name="com.heatseeker.heat_seeker"),
+                self.orbit_layer,
+                self.world_layer,
+                self.georgia_layer,
+                self.satellite_layer,
+                fm.SimpleAttribution(
+                    text="Imagery © Esri, Maxar, Earthstar · Fires: NASA FIRMS",
+                    text_style=ft.TextStyle(size=9, color=ft.Colors.with_opacity(0.85, CARD)),
+                    bgcolor=ft.Colors.with_opacity(0.35, "#000000"),
+                ),
+            ],
+        )
+
+        def button(icon, tooltip, handler) -> ft.Control:
+            return ft.Container(
+                ft.Icon(icon, size=22, color=INK), width=42, height=42, border_radius=21,
+                alignment=ft.Alignment.CENTER, tooltip=tooltip, ink=True, on_click=handler,
+                bgcolor=ft.Colors.with_opacity(0.9, CARD),
+                shadow=ft.BoxShadow(blur_radius=10, offset=ft.Offset(0, 2), color=ft.Colors.with_opacity(0.3, "#000000")),
+            )
+
+        buttons = ft.Column(
+            [
+                button(ft.Icons.ADD, t("map.zoom_in"), self.zoom_in),
+                button(ft.Icons.REMOVE, t("map.zoom_out"), self.zoom_out),
+                button(ft.Icons.MY_LOCATION, t("map.georgia"), self.to_georgia),
+            ],
+            spacing=8, tight=True, right=10, top=10,
+        )
+        self.caption = text("", size=11.5, color=CARD, text_align=ft.TextAlign.LEFT)
+        caption = ft.Container(
+            self.caption, left=10, top=10, bgcolor=ft.Colors.with_opacity(0.45, "#000000"),
+            border_radius=8, padding=ft.Padding.symmetric(horizontal=8, vertical=4),
+        )
+        self.tip = ft.Container(visible=False, left=10, right=62, bottom=26)
+        self.control = ft.Container(
+            ft.Stack([self.map, caption, buttons, self.tip], expand=True),
+            height=self.height, clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+        )
+
+    # --- buttons ---------------------------------------------------------------------------------
+    async def zoom_in(self, e):
+        await self.map.zoom_in(cancel_ongoing_animations=True)
+
+    async def zoom_out(self, e):
+        await self.map.zoom_out(cancel_ongoing_animations=True)
+
+    async def to_georgia(self, e):
+        await self.map.move_to(destination=GEORGIA_CENTRE, zoom=GEORGIA_ZOOM, cancel_ongoing_animations=True)
+
+    # --- contents --------------------------------------------------------------------------------
+    def render(self):
+        """Fires (Georgia's and the world's) and satellites onto the map layers."""
+        app, t = self.app, self.app.t
+        fires = app.fires["groups"].values()
+        markers, self.rings, self.targets = [], [], []
+        # Big dots first, so a small one next to a big one stays visible on top
+        for group in sorted(fires, key=lambda g: -fire_mark_of(g)["size"] if not g.get("industrial") else 1):
+            fire = group["fire"]
+            lat, lon = float(fire["latitude"]), float(fire["longitude"])
+            self.targets.append((lat, lon, group, True))
+            if group.get("industrial"):
+                control = ft.Container(width=13, height=13, border_radius=2.5, bgcolor="#4B5563",
+                                       border=ft.Border.all(1.5, CARD))
+                markers.append(fm.Marker(content=control, coordinates=fm.MapLatitudeLongitude(lat, lon),
+                                         width=13, height=13))
+                continue
+            control, ring, box = map_dot(fire_mark_of(group))
+            self.rings.append(ring)
+            markers.append(fm.Marker(content=control, coordinates=fm.MapLatitudeLongitude(lat, lon), width=box, height=box))
+        self.georgia_layer.markers = markers
+
+        circles = []
+        for group in app.world["groups"]:
+            lat, lon = group["lat"], group["lon"]
+            self.targets.append((lat, lon, group, False))
+            if group["industrial"]:
+                circles.append(fm.CircleMarker(radius=3.5, coordinates=fm.MapLatitudeLongitude(lat, lon),
+                                               color=INDUSTRIAL_GREY, border_color=CARD, border_stroke_width=1))
+            else:
+                mark = fire_mark_of(group)
+                circles.append(fm.CircleMarker(radius=max(3.0, mark["size"] / 4.5),
+                                               coordinates=fm.MapLatitudeLongitude(lat, lon),
+                                               color=mark["color"], border_color=CARD, border_stroke_width=1.2))
+        self.world_layer.circles = circles
+        self.render_satellites()
+
+        status = app.world["status"]
+        if status == "loading":
+            self.caption.value = t("map.world_loading")
+        elif status == "error":
+            self.caption.value = t("map.world_error")
+        else:
+            self.caption.value = t("map.caption")
+
+    def render_satellites(self):
+        """The satellites where they are now, and where they go in the next 100 minutes."""
+        now = datetime.now(timezone.utc)
+        lines, markers = [], []
+        for sat in self.app.satellites:
+            for line in orbit_lines(track(sat, now, 100, 2)):
+                lines.append(fm.PolylineMarker(
+                    coordinates=line, color=SATELLITE_LINE, stroke_width=2.2,
+                    border_color=ft.Colors.with_opacity(0.5, "#000000"), border_stroke_width=1.0,
+                    stroke_pattern=fm.DashedStrokePattern(segments=[10, 6]),
+                ))
+            lat, lon, _ = position(sat, now)
+            badge = ft.Stack(
+                [
+                    ft.Container(
+                        ft.Icon(ft.Icons.SATELLITE_ALT, size=14, color=CARD), width=22, height=22, border_radius=11,
+                        bgcolor=ft.Colors.with_opacity(0.85, "#16324F"), alignment=ft.Alignment.CENTER,
+                        border=ft.Border.all(1, SATELLITE_LINE), left=44, top=1,
+                    ),
+                    ft.Container(
+                        ft.Text(sat["name"], size=10, color=CARD, weight=ft.FontWeight.W_600,
+                                font_family=font_for(ft.FontWeight.W_600)),
+                        left=69, top=4, bgcolor=ft.Colors.with_opacity(0.45, "#000000"), border_radius=4,
+                        padding=ft.Padding.symmetric(horizontal=4, vertical=1),
+                    ),
+                ],
+                width=110, height=24,
+            )
+            markers.append(fm.Marker(content=badge, coordinates=fm.MapLatitudeLongitude(lat, lon), width=110, height=24))
+        self.orbit_layer.polylines = lines
+        self.satellite_layer.markers = markers
+
+    # --- tapping a fire ------------------------------------------------------------------------
+    async def tap(self, e):
+        """Map tap: open the info box of the nearest fire within a finger's width, else close it.
+        All taps come here (the dots themselves don't take taps: the map's own gestures would
+        win), and the map is asked for its zoom so "a finger's width" is right at any zoom."""
+        lat, lon = e.coordinates.latitude, e.coordinates.longitude
+        try:
+            self.zoom = (await self.map.get_camera()).zoom
+        except Exception:
+            pass
+        metres_per_px = 156543.03 * math.cos(math.radians(lat)) / (2 ** self.zoom)
+        best = None
+        for flat, flon, group, georgian in self.targets:
+            dy = (flat - lat) * 111_320
+            dx = (flon - lon) * 111_320 * math.cos(math.radians(lat))
+            px = math.hypot(dx, dy) / max(metres_per_px, 1e-6)
+            if px < 24 and (best is None or px < best[0]):
+                best = (px, group, georgian)
+        if best is None:
+            self.close_tip()
+            return
+        self.show_tip(best[1], best[2])
+
+    def show_tip(self, group: dict, georgian: bool):
+        app, t = self.app, self.app.t
+        fire = group["fire"]
+        key = (fire["latitude"], fire["longitude"])
+        self.open_key = key
+        if group.get("industrial"):
+            heading, color = t("fires.industrial_label"), INDUSTRIAL_GREY
+        else:
+            mark = fire_mark_of(group)
+            heading, color = t(f"fires.level.{mark['level']}"), mark["color"]
+        if georgian:
+            place = place_name(fire["address"])
+        elif Testing.TESTING:
+            place = f"{float(fire['latitude']):.1f}°, {float(fire['longitude']):.1f}°"
+        else:
+            place = app.world_places.get(key)
+            if place is None:
+                place = t("map.locating")
+                app.page.run_task(self._look_up, key, group)
+        facts = [t("fires.power", power=f"{group.get('frp_max', float(fire['frp'])):.1f}")]
+        if group.get("count", 1) > 1:
+            facts.append(t("fires.seen_times", count=group["count"]))
+        left = ft.TextAlign.LEFT
+        self.tip.content = ft.Column(
+            [
+                ft.Row([ft.Container(width=10, height=10, border_radius=5, bgcolor=color),
+                        ft.Container(text(heading, size=13, weight=ft.FontWeight.W_700, text_align=left), expand=True),
+                        ft.Icon(ft.CupertinoIcons.XMARK, size=14, color=FAINT)],
+                       spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                text(place, size=13, weight=ft.FontWeight.W_600, text_align=left),
+                text(f"{app.when(detected_at(fire))} · {' · '.join(facts)}", size=11.5, color=MUTED, text_align=left),
+            ],
+            spacing=2, tight=True,
+        )
+        self.tip.bgcolor, self.tip.border_radius = CARD, 12
+        self.tip.padding = ft.Padding.symmetric(horizontal=10, vertical=8)
+        self.tip.shadow = ft.BoxShadow(blur_radius=12, offset=ft.Offset(0, 3), color=ft.Colors.with_opacity(0.35, "#000000"))
+        self.tip.on_click = lambda e: self.close_tip()
+        self.tip.visible = True
+        app.page.update()
+
+    def close_tip(self):
+        if self.tip.visible:
+            self.tip.visible, self.open_key = False, None
+            self.app.page.update()
+
+    async def _look_up(self, key, group):
+        try:
+            address = await asyncio.to_thread(look_up_address, key[0], key[1], self.app.lang)
+            place = place_name(address)
+            country = address.get("country")
+            if country and country not in place:
+                place = f"{place}, {country}" if place and place != "Georgia" else country
+        except Exception:
+            place = f"{float(key[0]):.1f}°, {float(key[1]):.1f}°"
+        self.app.world_places[key] = place
+        if self.tip.visible and self.open_key == key:
+            self.show_tip(group, False)
+
+
 class FiresView:
     """Map + list of fires in Georgia, drawn from `app.fires`."""
 
     def __init__(self, app: App):
         self.app = app
         t = app.t
-        self.map = georgia_map(app)
-        self.base_layers = list(self.map.controls)
-        self.rings: list[ft.Container] = []  # pulsed by App.pulse_forever
-        self.tip_key = None  # the fire whose info box is open
+        self.fire_map = FireMap(app)  # satellite map: Georgia first, the whole world when zoomed out
+        self.world_note = text("", size=12.5, color=FAINT, visible=False)
         self.status = text("", size=15)  # while loading or when something went wrong
         self.count = display("", size=64, style=ft.TextStyle(height=1.0))
         self.count_label = text("", size=17, weight=ft.FontWeight.W_600)
@@ -2254,7 +2441,7 @@ class FiresView:
         self.list = ft.Column(spacing=10)
         self.status_card = card(
             ft.Column(
-                [self.count, self.count_label, self.status, self.note],
+                [self.count, self.count_label, self.status, self.note, self.world_note],
                 spacing=4,
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             ),
@@ -2273,7 +2460,8 @@ class FiresView:
                 self.updated,
                 ft.Container(height=4),
                 card(
-                    ft.Column([self.map, map_legend(app)], spacing=0, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
+                    ft.Column([self.fire_map.control, ft.Container(map_legend(app), padding=ft.Padding.only(top=10))],
+                              spacing=0, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
                     padding=ft.Padding.only(bottom=12), bgcolor=MAP_BG,
                     alignment=ft.Alignment.CENTER, clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
                 ),
@@ -2284,12 +2472,6 @@ class FiresView:
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         )
 
-    def toggle_tip(self, key):
-        """Open the info box for the tapped fire, or close it (same fire again, or the map)."""
-        self.tip_key = None if key == self.tip_key else key
-        self.render()
-        self.app.page.update()
-
     def render(self):
         app, t, fires = self.app, self.app.t, self.app.fires
         fire_groups, heat_groups = real_fires(fires["groups"]), industrial_spots(fires["groups"])
@@ -2297,35 +2479,7 @@ class FiresView:
         status = fires["status"]
         self.refresh.disabled = status in ("loading", "checking")
 
-        pins, self.rings = [], []
-        for g in heat_groups:
-            fire = g["fire"]
-            pins.append(
-                heat_pin(
-                    float(fire["latitude"]), float(fire["longitude"]),
-                    f"{t('fires.industrial_label')}\n{place_name(fire['address'])}",
-                )
-            )
-        # Big dots first, so a small one next to a big one stays visible on top
-        for g in sorted(fire_groups, key=lambda g: -fire_mark_of(g)["size"]):
-            fire = g["fire"]
-            pin, ring = fire_pin(
-                float(fire["latitude"]), float(fire["longitude"]), fire_mark_of(g),
-                on_click=lambda e, k=fire_key(g): self.toggle_tip(k),
-                tooltip=f"{place_name(fire['address'])}\n{app.when(detected_at(fire))}",
-            )
-            pins.append(pin)
-            self.rings.append(ring)
-        tip = []
-        open_group = next((g for g in fire_groups if fire_key(g) == self.tip_key), None)
-        if open_group:
-            # Tapping anywhere else on the map closes the box
-            catcher = ft.Container(left=0, top=0, width=MAP_WIDTH, height=MAP_HEIGHT, bgcolor=ft.Colors.TRANSPARENT,
-                                   on_click=lambda e: self.toggle_tip(None))
-            tip = [catcher, fire_tip(app, open_group, lambda e: self.toggle_tip(None))]
-        else:
-            self.tip_key = None
-        self.map.controls = self.base_layers + pins + tip
+        self.fire_map.render()
         newest = lambda gs: sorted(gs, key=lambda g: detected_at(g["fire"]), reverse=True)  # noqa: E731
         self.list.controls = [fire_card(app, g["fire"], g["count"], fire_mark_of(g)["color"]) for g in newest(fire_groups)] + [
             industrial_card(app, g) for g in newest(heat_groups)
@@ -2335,6 +2489,9 @@ class FiresView:
         self.updated.value = t("fires.source", days=FIRE_DAYS) + (f" · {checked:%H:%M}" if checked else "")
         self.note.visible = bool(heat_groups) and status not in ("loading", "nasa_error")
         self.note.value = t("fires.industrial_short", count=len(heat_groups))
+        world_fires = [g for g in app.world["groups"] if not g["industrial"]]
+        self.world_note.visible = app.world["status"] == "done"
+        self.world_note.value = t("fires.world", count=len(world_fires))
 
         # The answer is a big number: red when there are fires, green when there are none
         counted = status in ("done", "checking", "lookup_error") and (groups or status == "done")
@@ -2384,7 +2541,87 @@ def edge_blur() -> list[ft.Control]:
     return [band(True), band(False)]
 
 
-def screen(*sections: ft.Control, footer: ft.Control | None = None) -> ft.Container:
+class ScrollHint:
+    """Tells people a screen goes on below the bottom edge, which isn't obvious when a card ends
+    exactly at the tab bar. Two nudges:
+    - a small 'More below' pill with a bobbing arrow at the bottom, shown only while the screen is
+      at the top and has more under the edge; tapping it scrolls down;
+    - `peek`: the first time a screen is shown, the content glides up a little and settles back,
+      so the eye catches that it moves (and the scroll position tells us how much is below)."""
+
+    MORE = 80  # px still below the edge before the pill is worth showing
+
+    def __init__(self, app: "App", column: ft.Column):
+        self.app = app
+        self.column = column
+        self.peeked = False
+        self.busy = False  # our own scrolling: don't let it hide the pill
+        self.arrow = ft.Container(
+            ft.Icon(ft.CupertinoIcons.CHEVRON_DOWN, size=16, color=CARD),
+            offset=ft.Offset(0, 0), animate_offset=ft.Animation(650, ft.AnimationCurve.EASE_IN_OUT),
+        )
+        self.label = text(app.t("scroll.more"), size=13.5, color=CARD, weight=ft.FontWeight.W_600)
+        self.control = ft.Container(
+            ft.Container(
+                ft.Row([self.label, self.arrow], spacing=6, tight=True),
+                bgcolor=BAND, border_radius=999,
+                padding=ft.Padding.only(left=14, right=12, top=7, bottom=7),
+                shadow=ft.BoxShadow(blur_radius=12, offset=ft.Offset(0, 3), color=ft.Colors.with_opacity(0.28, "#000000")),
+                on_click=self.scroll_down, ink=True,
+            ),
+            left=0, right=0, bottom=NAV_SPACE + 10, alignment=ft.Alignment.CENTER,
+            visible=False, opacity=0.0, animate_opacity=ft.Animation(250, ft.AnimationCurve.EASE_OUT),
+        )
+        column.on_scroll = self.on_scroll
+        column.scroll_interval = 60
+
+    def show(self, on: bool):
+        if on == self.control.visible:
+            return
+        self.control.visible = on
+        self.control.opacity = 1.0 if on else 0.0
+
+    def on_scroll(self, e: ft.OnScrollEvent):
+        if self.busy:
+            return
+        below = e.max_scroll_extent - e.pixels
+        self.show(e.pixels < 40 and below > self.MORE)
+        self.control.update()
+
+    async def scroll_down(self, e):
+        self.show(False)
+        self.control.update()
+        await self.column.scroll_to(delta=360, duration=450, curve=ft.AnimationCurve.EASE_OUT)
+
+    async def peek(self):
+        """First view only: glide 70px down and back, then show the pill if there's more below."""
+        if self.peeked:
+            return
+        self.peeked = True
+        self.busy = True
+        try:
+            await asyncio.sleep(0.5)
+            await self.column.scroll_to(offset=70, duration=420, curve=ft.AnimationCurve.EASE_OUT)
+            await asyncio.sleep(0.45)
+            await self.column.scroll_to(offset=0, duration=380, curve=ft.AnimationCurve.EASE_IN_OUT)
+            await asyncio.sleep(0.4)
+        except Exception:
+            return
+        finally:
+            self.busy = False
+        # Ask once more where we are (a 1px nudge reports the size of the content)
+        try:
+            await self.column.scroll_to(delta=1, duration=0)
+            await self.column.scroll_to(delta=-1, duration=0)
+        except Exception:
+            pass
+
+    def bob(self, down: bool):
+        if self.control.visible:
+            self.arrow.offset = ft.Offset(0, 0.25 if down else -0.05)
+
+
+def screen(app: "App", *sections: ft.Control, footer: ft.Control | None = None) -> tuple[ft.Container, ScrollHint]:
     """Pad sections, separate them with space and a hairline, and let the screen scroll on its own.
 
     A footer stays pinned under the scrolling part, 20px above the tab bar, so it is never cut off.
@@ -2394,16 +2631,19 @@ def screen(*sections: ft.Control, footer: ft.Control | None = None) -> ft.Contai
         if controls:
             controls.append(ft.Container(height=16))
         controls.append(section)
+    column = ft.Column(controls, scroll=ft.ScrollMode.AUTO, spacing=0, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+    hint = ScrollHint(app, column)
     scrolling = ft.Container(
         left=0, top=0, right=0, bottom=0,
-        content=ft.Column(controls, scroll=ft.ScrollMode.AUTO, spacing=0, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
-        padding=ft.Padding.only(left=PAGE_PADDING, right=PAGE_PADDING, top=16, bottom=32 if footer is None else 16),
+        content=column,
+        padding=ft.Padding.only(left=PAGE_PADDING, right=PAGE_PADDING, top=16,
+                                bottom=NAV_SPACE + 24 if footer is None else 16),
     )
-    scrolling = ft.Stack([scrolling, *edge_blur()], expand=True)
+    scrolling = ft.Stack([scrolling, *edge_blur(), hint.control], expand=True)
     if footer is None:
-        return ft.Container(scrolling, expand=True)
+        return ft.Container(scrolling, expand=True), hint
     pinned = ft.Container(footer, padding=ft.Padding.only(left=PAGE_PADDING, right=PAGE_PADDING, top=12, bottom=20))
-    return ft.Container(expand=True, content=ft.Column([scrolling, pinned], spacing=0))
+    return ft.Container(expand=True, content=ft.Column([scrolling, pinned], spacing=0)), hint
 
 
 def test_tag(app: App) -> ft.Control:
@@ -2629,8 +2869,9 @@ class DangerSign:
 
     def __init__(self, app: "App"):
         self.app = app
-        # Whatever is left between the temperature (94) and the picture (~70), within the card padding
-        width = int(max(100, min(160, app.content_width - 28 - 94 - 66 - 16)))
+        # Whatever is left between the two equal side columns (temperature, picture), so the gauge
+        # sits exactly in the middle of the card, in line with the heat pill under it
+        width = int(max(100, min(160, app.content_width - 28 - 2 * SIDE_COLUMN - 8)))
         self.dial = DangerDial(app, width=width, show_index=False, compact=True)
         self.control = ft.Container(
             self.dial.control,
@@ -2648,7 +2889,8 @@ class DangerSign:
 
 
 class BottomNav:
-    """Line icon + label per screen. Active: green line on top, filled icon on a soft green pill, green label."""
+    """A floating liquid-glass capsule: line icon + label per screen. Active: filled white icon on a
+    solid green pill, bold green label."""
 
     ITEMS = [
         (ft.CupertinoIcons.HOUSE, ft.CupertinoIcons.HOUSE_FILL, "nav.home"),
@@ -2657,13 +2899,11 @@ class BottomNav:
     ]
 
     def __init__(self, app: App):
-        self.icons, self.pills, self.labels, self.lines = [], [], [], []
+        self.icons, self.pills, self.labels = [], [], []
         items = []
         for index, (outlined, _, key) in enumerate(self.ITEMS):
             icon = ft.Icon(outlined, size=22)
             pill = ft.Container(icon, width=56, height=30, border_radius=15, alignment=ft.Alignment.CENTER)
-            line = ft.Container(width=48, height=4, border_radius=ft.BorderRadius.only(bottom_left=4, bottom_right=4))
-            self.lines.append(line)
             label = text(app.t(key), size=11.5, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
             self.icons.append(icon)
             self.pills.append(pill)
@@ -2673,19 +2913,33 @@ class BottomNav:
                     expand=True,
                     ink=True,
                     on_click=lambda e, i=index: app.go_to(i),
-                    alignment=ft.Alignment.TOP_CENTER,  # the active line sits on the bar's top edge
+                    alignment=ft.Alignment.CENTER,
+                    border_radius=NAV_HEIGHT / 2,
                     content=ft.Column(
-                        [line, ft.Container(height=7), pill, label],
+                        [pill, label],
                         spacing=3,
                         tight=True,
                         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
                 )
             )
+        # Liquid glass: a floating capsule that blurs whatever scrolls behind it, with a frosted
+        # white tint that is brighter at the top (like light catching glass) and a thin bright rim
         self.control = ft.Container(
-            height=72,
-            bgcolor=CARD,
-            border=ft.Border.only(top=ft.BorderSide(1, LINE)),
+            height=NAV_HEIGHT,
+            blur=ft.Blur(18, 18),
+            gradient=ft.LinearGradient(
+                begin=ft.Alignment.TOP_CENTER, end=ft.Alignment.BOTTOM_CENTER,
+                colors=[ft.Colors.with_opacity(0.78, CARD), ft.Colors.with_opacity(0.52, CARD)],
+            ),
+            border=ft.Border.all(1.2, ft.Colors.with_opacity(0.85, CARD)),
+            border_radius=NAV_HEIGHT / 2,
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+            shadow=[
+                ft.BoxShadow(blur_radius=28, offset=ft.Offset(0, 10), color=ft.Colors.with_opacity(0.16, "#0B2A1E")),
+                ft.BoxShadow(blur_radius=4, offset=ft.Offset(0, 1), color=ft.Colors.with_opacity(0.08, "#000000")),
+            ],
+            padding=ft.Padding.symmetric(horizontal=6),
             content=ft.Row(items, spacing=0, vertical_alignment=ft.CrossAxisAlignment.STRETCH),
         )
 
@@ -2695,7 +2949,6 @@ class BottomNav:
             self.icons[i].icon = filled if active else outlined
             self.icons[i].color = CARD if active else FAINT  # white icon on a solid green pill
             self.pills[i].bgcolor = BAND if active else None
-            self.lines[i].bgcolor = BAND if active else None
             weight = ft.FontWeight.W_700 if active else ft.FontWeight.W_500
             self.labels[i].weight, self.labels[i].font_family = weight, font_for(weight)
             self.labels[i].color = BAND if active else MUTED
@@ -2728,17 +2981,22 @@ class Views:
             spacing=16,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         )
-        self.screens = [
-            screen(home),
-            screen(self.prediction.control, heat_calculator(app)),
-            screen(self.fires.control),
+        built = [
+            screen(app, home),
+            screen(app, self.prediction.control, heat_calculator(app)),
+            screen(app, self.fires.control),
         ]
+        self.screens = [view for view, _ in built]
+        self.hints = [hint for _, hint in built]  # "More below" for each screen
         # On phones, keep the header below the status bar (clock, battery, notifications) and the
         # tab bar above the gesture/navigation bar. Their backgrounds still run behind those bars,
         # so there's no stray strip of another colour. On the PC the insets are zero.
         tabs = ft.Container(
-            ft.SafeArea(self.nav.control, avoid_intrusions_top=False),
-            bgcolor=CARD,
+            ft.SafeArea(
+                ft.Container(self.nav.control, padding=ft.Padding.only(left=14, right=14, bottom=NAV_GAP)),
+                avoid_intrusions_top=False,
+            ),
+            left=0, right=0, bottom=0,
         )
         # Switching tabs cross-fades the screens, a quick and quiet movement
         self.switcher = ft.AnimatedSwitcher(
@@ -2750,11 +3008,17 @@ class Views:
             switch_out_curve=ft.AnimationCurve.EASE_IN,
             expand=True,
         )
-        self.root = ft.Column([self.header.control, self.switcher, tabs], expand=True, spacing=0)
+        # The screens run to the bottom edge and scroll behind the glass tab bar
+        self.root = ft.Stack(
+            [ft.Column([self.header.control, self.switcher], expand=True, spacing=0), tabs],
+            expand=True,
+        )
 
     def show_screen(self, index: int):
         self.nav.select(index)
         self.switcher.content = self.screens[index]
+        if self.app.loader is None:  # while loading, App._hide_loader starts the first peek
+            self.app.peek(index)
 
     def render_all(self):
         self.header.render()
@@ -2905,7 +3169,7 @@ class Survey:
             padding=ft.Padding.symmetric(horizontal=16, vertical=14),
         )
 
-    def notify_card(self, kind: str, on: bool, at: clock, icon, color) -> ft.Control:
+    def notify_card(self, kind: str, on: bool, icon, color) -> ft.Control:
         t = self.app.t
 
         def toggle(e):
@@ -2915,11 +3179,11 @@ class Survey:
                 self.alerts_on = e.control.value
             self.render()
 
-        def pick(value: clock):
+        def pick(value):
             if kind == "morning":
                 self.app.morning_at = value
             else:
-                self.app.alert_at = value
+                self.app.alert_shift = value
 
         return card(
             ft.Column(
@@ -2930,15 +3194,16 @@ class Survey:
                                          bgcolor=ft.Colors.with_opacity(0.12, color), alignment=ft.Alignment.CENTER),
                             ft.Column(
                                 [text(t(f"{kind}.setting"), size=16, weight=ft.FontWeight.W_700, text_align=ft.TextAlign.LEFT),
-                                 text(t(f"{kind}.setting_detail", shift=f"{SHIFT_C:.0f}"), size=13, color=MUTED,
-                                      text_align=ft.TextAlign.LEFT)],
+                                 text(t(f"{kind}.setting_detail", shift=shift_text(self.app, self.app.alert_shift)),
+                                      size=13, color=MUTED, text_align=ft.TextAlign.LEFT)],
                                 spacing=2, expand=True,
                             ),
                             ft.Switch(value=on, active_color=FOREST, on_change=toggle),
                         ],
                         spacing=10, vertical_alignment=ft.CrossAxisAlignment.START,
                     ),
-                    time_button(self.app, at, pick, enabled=on),
+                    time_button(self.app, self.app.morning_at, pick, enabled=on) if kind == "morning"
+                    else shift_button(self.app, self.app.alert_shift, pick, enabled=on),
                 ],
                 spacing=12,
             ),
@@ -2963,7 +3228,7 @@ class Survey:
         app.alerts = "on" if self.alerts_on else "off"
         for key, value in (
             ("lang", app.lang), ("unit", app.unit), ("morning", app.morning), ("alerts", app.alerts),
-            ("morning_time", clock_text(app.morning_at)), ("alert_time", clock_text(app.alert_at)),
+            ("morning_time", clock_text(app.morning_at)), ("alert_shift", f"{app.alert_shift:g}"),
             ("onboarded", "yes"),
         ):
             await app.save_setting(key, value)
@@ -3008,6 +3273,8 @@ class Survey:
         )
         heading = lambda key: display(t(key), size=24, text_align=ft.TextAlign.LEFT)  # noqa: E731
         if self.step == 1:
+            # Step 1's questions are the whole page: big and centred
+            heading = lambda key: display(t(key), size=30, text_align=ft.TextAlign.CENTER)  # noqa: E731
             unit_mark = lambda sign: display(sign, size=26, color=FOREST, width=40)  # noqa: E731
             items = [
                 heading("survey.language"),
@@ -3025,14 +3292,19 @@ class Survey:
                 heading("survey.notify_title"),
                 text(t("survey.notify_intro"), size=14, color=MUTED, text_align=ft.TextAlign.LEFT),
                 ft.Container(height=4),
-                self.notify_card("morning", self.morning_on, app.morning_at, ft.CupertinoIcons.SUN_MAX, "#D97706"),
-                self.notify_card("alert", self.alerts_on, app.alert_at, ft.CupertinoIcons.THERMOMETER, "#EA580C"),
+                self.notify_card("morning", self.morning_on, ft.CupertinoIcons.SUN_MAX, "#D97706"),
+                self.notify_card("alert", self.alerts_on, ft.CupertinoIcons.THERMOMETER, "#EA580C"),
             ]
+            # One big Start; Back is small underneath, so the way forward is obvious
+            start = primary_button(t("survey.done"), self.finish)
+            start.height = 64
+            start.style.text_style.size = 22
             buttons = [
-                ft.TextButton(t("survey.back"), on_click=lambda e: self.go(1),
-                              style=ft.ButtonStyle(color=FOREST, padding=ft.Padding.symmetric(horizontal=18, vertical=14))),
-                ft.Container(primary_button(t("survey.done"), self.finish, icon=ft.CupertinoIcons.CHECKMARK_ALT),
-                             expand=True),
+                ft.Column(
+                    [start, ft.TextButton(t("survey.back"), on_click=lambda e: self.go(1),
+                                          style=ft.ButtonStyle(color=FOREST))],
+                    spacing=4, expand=True, horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                ),
             ]
         self.body.content = ft.Container(
             ft.Column(
@@ -3067,7 +3339,7 @@ def settings_sheet(app: App) -> ft.BottomSheet:
             [
                 ft.Column(
                     [text(t(f"{kind}.setting"), size=15, weight=ft.FontWeight.W_600, text_align=ft.TextAlign.LEFT),
-                     text(t(f"{kind}.setting_detail", shift=f"{SHIFT_C:.0f}"), size=13, color=MUTED,
+                     text(t(f"{kind}.setting_detail", shift=shift_text(app, app.alert_shift)), size=13, color=MUTED,
                           text_align=ft.TextAlign.LEFT)],
                     spacing=2, expand=True,
                 ),
@@ -3089,7 +3361,8 @@ def settings_sheet(app: App) -> ft.BottomSheet:
             notify_time("morning", app.morning_at),
             notify_switch("alert", app.alerts == "on",
                           lambda e: app.page.run_task(app.set_notifications, None, e.control.value)),
-            notify_time("alert", app.alert_at),
+            ft.Container(shift_button(app, app.alert_shift, lambda value: app.page.run_task(app.set_alert_shift, value)),
+                         width=300),
         ],
         spacing=10,
         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
@@ -3187,6 +3460,8 @@ async def main(page: ft.Page):
     page.run_task(app.load_fires)
     page.run_task(app.ask_on_start)
     page.run_task(app.pulse_forever)
+    page.run_task(app.bob_forever)
+    page.run_task(app.orbit_forever)
 
 
 if __name__ == "__main__":

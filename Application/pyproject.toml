@@ -3,14 +3,15 @@
 
 [project]
 name = "heat-seeker"
-version = "1.7.0"
+version = "1.8.0"
 description = "Heat risk, fire risk and live fires for Georgia"
 requires-python = ">=3.12"
 # Only what the app needs on a phone (requirements.txt one folder up is for the PC and also
 # has flet-desktop, which a phone doesn't use).
 dependencies = [
     "flet==1.1.2",
-    "flet-notifications==1.1.2",  # the 8:00 morning message
+    "flet-notifications==1.1.2",  # morning messages and temperature alerts
+    "flet-map==1.1.2",  # the satellite map on the Fires screen
     "requests==2.34.2",
     "python-dotenv==1.2.4",
     "truststore==0.10.5",

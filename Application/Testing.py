@@ -137,3 +137,33 @@ def test_fire_weather() -> list[dict]:
                      "hours": _hours(temp),
                      "code": SKY_CODES["rain"] if rain else SKY_CODES[SKY.strip().lower()]})
     return days
+
+
+# Big fires elsewhere in the world for the zoomed-out globe: (latitude, longitude, hours ago, MW).
+# The last one is a fixed industrial hot spot seen on two days (an oil field in Libya).
+WORLD_FIRES = [
+    (39.60, 32.80, 5, 85.0),     # Turkey
+    (-12.40, 26.50, 3, 120.0),   # Zambia
+    (8.90, 23.10, 9, 64.0),      # Central African Republic
+    (-9.80, -55.30, 6, 140.0),   # Brazil
+    (-16.30, 134.20, 2, 95.0),   # Australia
+    (38.90, -120.70, 11, 210.0),  # California
+    (61.20, 104.60, 20, 75.0),   # Siberia
+]
+WORLD_INDUSTRIAL = (28.44, 19.57, 45.0)
+
+
+def test_world_fires() -> list[dict]:
+    """The world fires above, shaped like NASA FIRMS detections."""
+    now = datetime.now(timezone.utc)
+    rows = []
+    for lat, lon, hours_ago, power_mw in WORLD_FIRES:
+        seen = now - timedelta(hours=hours_ago)
+        rows.append({"latitude": str(lat), "longitude": str(lon), "frp": str(power_mw),
+                     "acq_date": seen.strftime("%Y-%m-%d"), "acq_time": seen.strftime("%H%M")})
+    lat, lon, power_mw = WORLD_INDUSTRIAL
+    for days_ago in (0, 1):
+        seen = now - timedelta(days=days_ago, hours=1)
+        rows.append({"latitude": str(lat), "longitude": str(lon), "frp": str(power_mw),
+                     "acq_date": seen.strftime("%Y-%m-%d"), "acq_time": seen.strftime("%H%M")})
+    return rows

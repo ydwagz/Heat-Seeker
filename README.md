@@ -43,7 +43,7 @@ It is built with [Flet](https://flet.dev), so the same code runs as a **Windows 
 - **Live weather** for Tbilisi or any town in Georgia (Open-Meteo): a big temperature, a weather picture that follows the sky, and humidity, wind (with direction) and cloud cover as icons and numbers.
 - **Today's fire danger** as a small gauge next to the temperature, from the Fire Weather Index, on one colour scale: green = low, yellow = moderate, orange = high, red = extreme. Tapping it opens Fire Risk.
 - **Heat risk** as a coloured pill (Safe, Caution, Extreme caution, Danger, Extreme danger) with the "feels like" temperature, from the Heat Index formula.
-- **If a fire starts today**: how much of a forest would burn with today's weather in three cases, *heat alone*, *broken glass* (it can focus sunlight onto dry leaves, so only by day) and *flammable litter*, each worked out on 300 simulated forests.
+- **If a fire starts today**: how much of a forest would burn with today's weather in three cases, *heat alone*, *broken glass* (it can focus sunlight onto dry leaves, so only by day) and *cigarette butts* (thrown into dry grass, by day or night), each worked out on 300 simulated forests.
 - **Start fire simulation** opens a window with a 10×10 forest and animates a fire spreading with the real wind direction and strength; an X closes it when the fire is out.
 - **Next 7 days**: one row per day with the date, weather picture, top temperature and fire danger, today framed, and the riskiest day named underneath.
 - **Change place**: search any town or village in Georgia, or pick one of 8 cities.
@@ -53,20 +53,22 @@ It is built with [Flet](https://flet.dev), so the same code runs as a **Windows 
 - **Check any temperature**: the heat risk for any temperature and humidity.
 
 ### Fires
-- **A map of Georgia** with the real coastline, terrain shading, the six main rivers and the main cities.
+- **A satellite map of the Earth** (real photos with borders and place names) that opens on Georgia. Pinch with two fingers or use **+ / −** to zoom; drag to move; the **⌖** button jumps back to Georgia. It is a native map, so zooming and moving are smooth.
+- **Fires around the world**: zoomed out, the map shows the **large fires everywhere** from the last 48 hours (NASA FIRMS, ~70,000 detections), with the same rules as in Georgia: nearby detections are one fire, the dot's colour and size follow its heat and spread, and small and medium fires outside Georgia are left out.
+- **The fire-spotting satellites** (NOAA-21, NOAA-20, Suomi NPP, Aqua and Terra) where they are right now, with the rest of their orbit as a dashed line, from their published orbits (CelesTrak). They move along every few seconds.
 - **Fires as dots** (NASA VIIRS NOAA-21, last 5 days, checked against OpenStreetMap so only fires inside Georgia are shown). Each dot is **yellow, orange or red and larger** for a hotter, wider fire, paler once it is over a day old, with a soft pulse. **Tapping a dot** shows a small box with the fire's size, place, time and fire power.
 - **A big count of active fires** and **a list** with place and time; tapping a fire shows its details and a Google Maps link.
-- **Likely industrial heat**: a hot spot within 2 km of a known heat-producing site (19 sites, such as the Zestaponi Ferroalloy Factory, the Rustavi plants and the Gardabani power stations) that was also seen on another day in the last 15 days is shown as a grey square, not counted as a fire.
+- **Likely industrial heat**: in Georgia, a hot spot within 2 km of a known heat-producing site (19 sites, such as the Zestaponi Ferroalloy Factory, the Rustavi plants and the Gardabani power stations) that was also seen on another day in the last 15 days. Elsewhere, where there is no list of sites, a small fixed hot spot (at most 8 detections a day in the same 1 km) seen again on another day, like a gas flare or a plant. Shown in grey, not counted as a fire.
 
 ### Notifications (Android)
 - **Morning weather message** every day at the chosen time: the temperature and wind for that hour, and what the day is good for (*good for camping*, *good for the beach*, *too dangerous to go outside*, …).
-- **Temperature change warning** at the chosen time on days that get 6° warmer or colder than the day before, saying by how much and when.
+- **Temperature change warning** when it gets warmer or colder than at the same time the day before by the number of degrees you choose (7° unless changed), between 9:00 and 21:00.
 - Both use the app's language and unit, show the app icon on the left and the day's weather picture on the right, and arrive even when the app is closed. Permission is asked once at the end of the first-launch survey, and again at each start until it is allowed.
 
 ### Everywhere
 - **English and Georgian**, °C and °F, remembered between launches. Place names from search and OpenStreetMap come in the chosen language.
 - **One loading screen** with a progress bar and a short line saying what is happening.
-- **Fits any phone width**: the gauge, the map and the forest size themselves to the screen.
+- **Fits any phone width**: the gauge, the map and the forest size themselves to the screen. When a screen goes on below the edge, it glides a little the first time it opens and shows a "More below" pill.
 
 ---
 
@@ -203,9 +205,11 @@ Heat-Seeker/
     │   ├── fire_sim.py        Forest fire simulation and the 300-forest prediction
     │   ├── fire_marks.py      Colour and size of the fire dots on the map
     │   ├── nasa_firms.py      NASA FIRMS fires, Georgia filter, industrial heat check
+    │   ├── world_fires.py     Large fires around the world, same rules as in Georgia
+    │   ├── orbits.py          Where the fire-spotting satellites are now (from TLE orbits)
     │   ├── morning.py         What the morning message says the day is good for
     │   └── alerts.py          Which days get a temperature change warning
-    ├── Data/                  Georgia's border, rivers, terrain heights, industrial sites
+    ├── Data/                  Georgia's border, industrial sites, saved satellite orbits
     ├── android_res/           Notification pictures (app icon silhouette, weather)
     └── assets/                Icons, images, splash screen and fonts
 ```
@@ -219,8 +223,9 @@ Heat-Seeker/
 | Weather and place search | [Open-Meteo](https://open-meteo.com) forecast and geocoding APIs |
 | Fires | [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov), VIIRS NOAA-21 near-real-time data |
 | Place names for fires | [Nominatim](https://nominatim.openstreetmap.org) (OpenStreetMap) |
-| Map outline, coastline, rivers, industrial sites | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL |
-| Terrain heights | Copernicus DEM GLO-90, via the Open-Meteo elevation API |
+| Georgia's outline, industrial sites | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL |
+| Satellite map | Esri World Imagery and World Boundaries and Places (Esri, Maxar, Earthstar Geographics) |
+| Satellite orbits | [CelesTrak](https://celestrak.org) |
 | Fonts | [Inter](https://rsms.me/inter/) and [Noto Sans Georgian](https://github.com/notofonts/georgian), SIL Open Font License |
 
 ---

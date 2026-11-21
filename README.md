@@ -587,6 +587,12 @@ To combine satellite technology, geographical intelligence, weather information,
 
 ---
 
+
+To install it on Mobile:
+
+visit: https://drive.google.com/file/d/1QK-Zcp7IKydbNx78m3hiC5qPTk70SGQD/view?usp=drive_link
+
+
 ---
 
 # AI Assistance

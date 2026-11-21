@@ -74,6 +74,146 @@ It is built with [Flet](https://flet.dev), so the same code runs as a **Windows 
 
 ---
 
+## How It Works: the Formulas
+
+### Fire danger: the Canadian Fire Weather Index
+
+The danger rating is the **Canadian Forest Fire Weather Index (FWI) System** ([Van Wagner, 1987](https://cfs.nrcan.gc.ca/publications?id=19927)), the system used by Canada and by [EFFIS](https://forest-fire.emergency.copernicus.eu/), the European Forest Fire Information System, which covers Georgia. It is implemented in [`Application/core/fwi.py`](Application/core/fwi.py).
+
+From each day's **noon temperature, humidity, wind and 24-hour rain** it tracks how dry the forest is:
+
+| Code | What it measures | Reacts within |
+|---|---|---|
+| FFMC | Fine Fuel Moisture Code: dryness of litter and fine fuels | hours |
+| DMC | Duff Moisture Code: dryness of the loose organic layer | weeks |
+| DC | Drought Code: dryness of deep organic layers | months |
+| ISI | Initial Spread Index: how fast a fire would spread (FFMC + wind) | |
+| BUI | Buildup Index: how much fuel is available (DMC + DC) | |
+| **FWI** | **Fire Weather Index: overall fire danger (ISI + BUI)** | |
+
+Because DMC and DC remember weeks of weather, the app downloads the **last ~2 months** of noon weather plus the **7-day forecast** from Open-Meteo and runs the index day by day. The FWI is then grouped into the **EFFIS danger classes**:
+
+| FWI | Danger | Colour in the app |
+|---|---|---|
+| below 5.2 | Very low | green |
+| 5.2 – 11.2 | Low | green |
+| 11.2 – 21.3 | Moderate | yellow |
+| 21.3 – 38 | High | orange |
+| 38 – 50 | Very high | red |
+| 50 and above | Extreme | dark red |
+
+The implementation reproduces the **published test values** of the FWI System (Van Wagner & Pickett, 1985) exactly, for all six numbers (see [Testing](#testing)).
+
+### Heat risk: the Heat Index
+
+How hot it *feels* combines temperature and humidity: sweat cannot cool the body when the air is already wet. [`core/heat.py`](Application/core/heat.py) uses the US National Weather Service formula. With T the temperature in °F and RH the relative humidity in %:
+
+- First the simple estimate: **HI = 0.5 × (T + 61 + (T − 68) × 1.2 + RH × 0.094)**
+- If that is 80 °F or more, the **Rothfusz regression** is used instead:
+  **HI = −42.379 + 2.04901523·T + 10.14333127·RH − 0.22475541·T·RH − 0.00683783·T² − 0.05481717·RH² + 0.00122874·T²·RH + 0.00085282·T·RH² − 0.00000199·T²·RH²**
+
+| Heat Index | Level shown |
+|---|---|
+| below 80 °F (27 °C) | Safe |
+| 80 – 90 °F | Caution |
+| 90 – 103 °F | Extreme caution |
+| 103 – 125 °F | Danger |
+| 125 °F (52 °C) and above | Extreme danger |
+
+The "feels like" temperature on Home is this Heat Index converted back to °C or °F.
+
+### "If a fire starts today": the forest simulation
+
+[`core/fire_sim.py`](Application/core/fire_sim.py) runs **300 simulated 10×10 forests** for each case and shows the average share of trees that burn. It turns the real fire danger into a picture: the percentages illustrate the danger level, they are not a forecast of a real fire.
+
+- **Heat of the day:** danger d = FWI ÷ 50, kept between 0 and 1 (FWI 50 is where EFFIS "Extreme" starts).
+- **Wind:** strength w = wind speed ÷ 30 km/h (0 to 1); the fire leans the way the wind blows.
+- **Sun:** s = 1 − cloud cover, and 0 at night.
+- **Spreading**, each step, from a burning tree to each neighbouring tree: downwind **0.4 + 0.5·w**, upwind **0.4 − 0.3·w**, sideways **0.4**, all multiplied by **0.3 + 0.7·d**. A cigarette butt (in the dry litter around it) next to a fire catches with chance **0.95**, whatever the weather.
+- **Starting**, over 24 steps:
+  - *Heat alone:* any tree can catch by itself with chance **0.0005·d⁴**.
+  - *Broken glass* (6 pieces in the forest): sets a neighbouring tree alight with chance **0.04·s·d²**, so only in sunshine.
+  - *Cigarette butts* (6 in the forest): catch with chance **0.03·d²**, day or night.
+
+### Fires on the map
+
+Fires come from **NASA FIRMS**, the VIIRS instrument on the NOAA-21 satellite (375 m pixels), in [`core/nasa_firms.py`](Application/core/nasa_firms.py) and [`core/world_fires.py`](Application/core/world_fires.py).
+
+- **One fire, not many dots:** detections in the same ~1 km cell (0.01°) are one fire; the app keeps the newest and counts the rest.
+- **Georgia:** every fire in the last 5 days. Each detection is checked against OpenStreetMap, so only fires inside Georgia count.
+- **The rest of the world:** the last 48 hours (about 70,000 detections), same rules, but only **large** fires are kept.
+- **Size and colour of a dot** ([`core/fire_marks.py`](Application/core/fire_marks.py)):
+  - **red (large):** strongest heat ≥ 40 MW, or 6+ detections;
+  - **orange (medium):** ≥ 10 MW, or 3+ detections;
+  - **yellow (small):** anything less.
+  - Over a day old: one step calmer and paler.
+  - Diameter = 10 + 2.6·log₂(1 + MW) + 2.5·log₂(detections) px, up to 26 px.
+- **Likely industrial heat** (grey, not counted as a fire): satellites cannot tell a steel plant from a fire.
+  - *In Georgia:* within 2 km of one of 19 known heat-producing sites and seen on another day in the last 15 days ([validated](#validation-of-the-industrial-heat-filter)).
+  - *Elsewhere:* a small fixed hot spot (at most 8 detections a day in the same 1 km) seen on 2 days, like a gas flare or a plant.
+
+### The satellites
+
+[`core/orbits.py`](Application/core/orbits.py) shows where **NOAA-21, NOAA-20, Suomi NPP, Aqua and Terra** are right now, from their published orbits (TLEs from [CelesTrak](https://celestrak.org)). Their position uses **Kepler's equation** (M = E − e·sin E) for the point along the orbit, plus the slow turning of the orbit caused by Earth's flattening (J2: these satellites are *sun-synchronous*, so their orbit turns once a year with the Sun). Checked against SGP4, the standard method for TLEs, the positions agree within **13 km over 24 hours**.
+
+### Notifications
+
+- **Morning message** ([`core/morning.py`](Application/core/morning.py)): the forecast for the chosen hour, and what the day is good for. The rules are checked in this order:
+  1. storm or wind ≥ 50 km/h: too dangerous to go outside;
+  2. Heat Index "Danger" or worse: dangerous heat;
+  3. snow;
+  4. rain ≥ 5 mm: take an umbrella;
+  5. fire danger High or worse: no campfires.
+  6. On dry (< 1 mm), calm (< 30 km/h) days:
+     - ≥ 27 °C: beach;
+     - ≥ 15 °C with a morning of ≥ 10 °C: camping;
+     - ≥ 12 °C: a walk.
+  7. Below 5 °C: dress warmly.
+- **Temperature change alert** ([`core/alerts.py`](Application/core/alerts.py)): each hour of the forecast is compared with **the same hour the day before**, so the normal warming of every morning never counts. A day gets one alert, at the first hour between 9:00 and 21:00 that is the chosen number of degrees (7 °C unless changed) warmer or colder.
+
+---
+
+## Testing
+
+The tests use [pytest](https://pytest.org) and need no internet or API key:
+
+```bash
+pip install -r requirements-dev.txt
+```
+
+```bash
+python -m pytest tests
+```
+
+**305 checks** in `tests/`:
+
+| File | What it checks |
+|---|---|
+| `test_fwi.py` | FWI against the published test data (Van Wagner & Pickett 1985), EFFIS class boundaries, rain and drought behaviour |
+| `test_heat.py` | Heat Index against 9 values from the NOAA heat index chart, and the heat risk levels |
+| `test_fire_sim.py` | wind direction, fire spreading only to neighbours, fires always burning out, a higher FWI burning more |
+| `test_fire_marks.py` | dot colour and size from heat, spread and age |
+| `test_nasa_firms.py` | distances, the industrial-site check, `days_seen`, and the Georgia filter (with the network faked) |
+| `test_world.py` | worldwide grouping, small fires left out abroad, the industrial rule abroad, satellite orbits (altitude, sun-synchronous reach, period) |
+| `test_day_icons.py` | which weather picture each forecast day gets, and that a trace of rain doesn't count as a rainy day |
+| `test_morning.py` | the advice in the morning message and that each has a text in both languages |
+| `test_alerts.py` | temperature change alerts: a normal day never alerts, a cold front and a heat wave do, once a day, never at night, the chosen threshold |
+| `test_translations.py` | every text exists in English and Georgian and fills in the same values |
+
+---
+
+## Validation of the Industrial Heat Filter
+
+[`validation/validate_industrial_filter.py`](validation/validate_industrial_filter.py) applies the app's rule to one month of real NASA FIRMS data (14 Oct – 12 Nov 2026) and checks the result against satellite imagery. Full write-up: **[validation/REPORT.md](validation/REPORT.md)**.
+
+- **17** satellite detections inside Georgia; **8 (47%)** were heat from three industrial plants (Zestaponi ferroalloy ×4, Rustavi cement ×2, Kaspi cement ×2) and were all reclassified.
+- **All 8** industrial detections were made **at night**, against 22% of the fires. The rule never looks at the time of day, so this is independent support.
+- On satellite images, **3 of 3** reclassified places are industrial plants and **4 of 4** of the strongest detections kept as fires are on farmland.
+
+![Detections per week and per site](validation/results/chart.png)
+
+---
+
 ## How to Set It Up
 
 **1. Clone the repository**

@@ -18,7 +18,7 @@ from core.orbits import position, track
 import Testing
 from ui import geo
 from ui.geo import GEORGIA_TZ, MAP_BG
-from ui.theme import CANVAS, CARD, FAINT, FLAME, FLAME_TINT, FOREST, INK, MUTED, PANEL, font_for
+from ui.theme import CANVAS, CARD, FAINT, FLAME, FLAME_TINT, FONT, FOREST, INK, MUTED, PANEL, font_for
 from ui.widgets import card, display, icon_badge, text, title
 
 if TYPE_CHECKING:  # for type hints only; importing at run time would be circular
@@ -220,11 +220,6 @@ class FireMap:
                 self.world_layer,
                 self.georgia_layer,
                 self.satellite_layer,
-                fm.SimpleAttribution(
-                    text="Imagery © Esri, Maxar, Earthstar · Fires: NASA FIRMS",
-                    text_style=ft.TextStyle(size=9, color=ft.Colors.with_opacity(0.85, CARD)),
-                    bgcolor=ft.Colors.with_opacity(0.35, "#000000"),
-                ),
             ],
         )
 
@@ -250,8 +245,16 @@ class FireMap:
             border_radius=8, padding=ft.Padding.symmetric(horizontal=8, vertical=4),
         )
         self.tip = ft.Container(visible=False, left=10, right=62, bottom=26)
+        # Credit line on the map's bottom edge (the map's own one moves up on phones with a gesture bar)
+        credit = ft.Container(
+            ft.Text("Imagery © Esri, Maxar, Earthstar · Fires: NASA FIRMS", size=9,
+                    color=ft.Colors.with_opacity(0.9, CARD), font_family=FONT),
+            right=0, bottom=0, bgcolor=ft.Colors.with_opacity(0.4, "#000000"),
+            border_radius=ft.BorderRadius.only(top_left=6),
+            padding=ft.Padding.symmetric(horizontal=6, vertical=2),
+        )
         self.control = ft.Container(
-            ft.Stack([self.map, caption, buttons, self.tip], expand=True),
+            ft.Stack([self.map, caption, buttons, credit, self.tip], expand=True),
             height=self.height, clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
         )
 

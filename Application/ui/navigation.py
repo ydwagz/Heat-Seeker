@@ -68,14 +68,16 @@ class ScrollHint:
             offset=ft.Offset(0, 0), animate_offset=ft.Animation(650, ft.AnimationCurve.EASE_IN_OUT),
         )
         self.label = text(app.t("scroll.more"), size=13.5, color=CARD, weight=ft.FontWeight.W_600)
+        pill = ft.Container(
+            ft.Row([self.label, self.arrow], spacing=6, tight=True),
+            bgcolor=BAND, border_radius=999,
+            padding=ft.Padding.only(left=14, right=12, top=7, bottom=7),
+            shadow=ft.BoxShadow(blur_radius=12, offset=ft.Offset(0, 3), color=ft.Colors.with_opacity(0.28, "#000000")),
+            on_click=self.scroll_down, ink=True,
+        )
+        # The tab bar rises by the phone's bottom bar (gesture or buttons); the pill rises with it
         self.control = ft.Container(
-            ft.Container(
-                ft.Row([self.label, self.arrow], spacing=6, tight=True),
-                bgcolor=BAND, border_radius=999,
-                padding=ft.Padding.only(left=14, right=12, top=7, bottom=7),
-                shadow=ft.BoxShadow(blur_radius=12, offset=ft.Offset(0, 3), color=ft.Colors.with_opacity(0.28, "#000000")),
-                on_click=self.scroll_down, ink=True,
-            ),
+            ft.SafeArea(pill, avoid_intrusions_top=False, avoid_intrusions_left=False, avoid_intrusions_right=False),
             left=0, right=0, bottom=NAV_SPACE + 10, alignment=ft.Alignment.CENTER,
             visible=False, opacity=0.0, animate_opacity=ft.Animation(250, ft.AnimationCurve.EASE_OUT),
         )
@@ -138,6 +140,9 @@ def screen(app: "App", *sections: ft.Control, footer: ft.Control | None = None) 
         if controls:
             controls.append(ft.Container(height=16))
         controls.append(section)
+    # Room for the phone's bottom bar too, which also lifts the tab bar: the last card stays clear of it
+    controls.append(ft.SafeArea(ft.Container(height=0), avoid_intrusions_top=False,
+                                avoid_intrusions_left=False, avoid_intrusions_right=False))
     column = ft.Column(controls, scroll=ft.ScrollMode.AUTO, spacing=0, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     hint = ScrollHint(app, column)
     scrolling = ft.Container(

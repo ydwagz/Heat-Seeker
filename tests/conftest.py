@@ -1,5 +1,5 @@
 """Make the app's modules importable from the tests: `core.*`, `main` and `translations`
-live in Application/."""
+live in Application/ (`ui.*` for the screens)."""
 
 import sys
 from pathlib import Path

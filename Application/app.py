@@ -1,0 +1,725 @@
+"""The app's state and behaviour: settings, data loading, notifications, navigation."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta
+from datetime import time as clock
+
+import flet as ft
+
+try:  # morning notifications; the app works without them (e.g. an older install)
+    import flet_notifications as ftn
+except ImportError:
+    ftn = None
+
+from core.fire_sim import predict_spread
+from core import fwi
+from core.heat import fetch_current_weather, fetch_fire_weather
+from core.alerts import SHIFT_C, daily_shifts, hourly_series
+from core.morning import MORNING_HOUR, morning_advice
+from core.nasa_firms import (
+    MIN_DAYS_SEEN,
+    days_seen,
+    fetch_fires,
+    fetch_history,
+    iter_fires_in_georgia,
+    nearby_site,
+)
+from core.orbits import fetch_tles, saved_tles
+from core.world_fires import WORLD_DAYS, big_world_fires
+import Testing
+from translations import (
+    CITY_NAMES,
+    COMPASS,
+    LANGUAGES,
+    MONTHS,
+    REGION_NAMES,
+    translate,
+)
+from ui import forest
+from ui.fires import detected_at
+from ui.forest import GRID_SIZE
+from ui.geo import GEORGIA_TZ, fit_map, in_georgia
+from ui.home import day_icon_name
+from ui.loading import LoadingScreen
+from ui.pickers import clock_text, hour_value, parse_clock, parse_shift
+from ui.sheets import GEORGIAN_CITIES, settings_sheet
+from ui.survey import Survey
+from ui.theme import BAND, CARD, FIRES_HAPPENING, HOME, INK, PAGE_PADDING, WINDOW_WIDTH
+from ui.views import Views
+from ui.widgets import text, title, to_unit
+
+
+WEATHER_REFRESH_SECONDS = 15 * 60  # Open-Meteo updates current weather every 15 minutes
+NOTIFY_ICON = "ic_stat_heat_seeker"  # android_res/drawable-*/: the app icon as a white silhouette
+MORNING_DAYS = 7  # morning messages written ahead: one per forecast day
+MORNING_ID = 8000  # notification ids MORNING_ID .. MORNING_ID + 6
+ALERT_ID = 8100  # temperature change alerts: ALERT_ID .. ALERT_ID + 4
+ALERT_SLOTS = 5
+
+
+
+async def with_retry(fetch, *args, attempts: int = 2, wait: float = 1.5):
+    """Run a blocking download in a worker thread, trying again once if it fails
+    (a dropped connection or a busy server usually works a moment later)."""
+    for attempt in range(attempts):
+        try:
+            return await asyncio.to_thread(fetch, *args)
+        except Exception:
+            if attempt == attempts - 1:
+                raise
+            await asyncio.sleep(wait)
+
+
+def fire_weather_index(series: list[dict]) -> list[dict]:
+    """Run the Canadian Fire Weather Index over the daily noon weather, oldest day first.
+
+    Each day keeps its weather and gains an "fwi" entry (fwi.FWIResult). The past days only
+    serve to bring the slow moisture codes (DMC, DC) up to date; the app shows today and the
+    forecast days.
+    """
+    results = fwi.run([fwi.DayWeather(d["month"], d["temp"], d["rh"], d["wind"], d["rain"]) for d in series])
+    return [{**day, "fwi": result} for day, result in zip(series, results)]
+
+
+class App:
+    def __init__(self, page: ft.Page):
+        self.page = page
+        self.lang = "en"
+        self.unit = "C"
+        name, lat, lon, _ = GEORGIAN_CITIES[0]
+        # Built-in cities are stored by English key so their name can be translated;
+        # searched places keep the name they were found under.
+        self.place = {"key": name, "name": None, "lat": lat, "lon": lon}
+        self.screen = HOME
+
+        self.weather: dict | None = None
+        # Fire Weather Index per day: past days (for the moisture codes) + today + 6 forecast days
+        self.fire_days: list[dict] | None = None
+        self.weather_status = "loading"  # loading | ready | error
+        self.prediction: dict | None = None
+        self.prediction_status = "waiting"  # waiting | running | ready | error
+        self.selected_case = "natural"
+        self.fire_run: dict | None = None  # last Predict fire result: case, grid, burned, total, wind
+        self.animating = False
+        self.fires = {"status": "loading", "total": 0, "groups": {}}
+        # fires status: loading | checking | done | nasa_error | lookup_error
+
+        self._predicting = False
+        self._queued = False
+        self._loading_fires = False
+        self.views: "Views | None" = None
+        self.prefs = ft.SharedPreferences()  # remembers language and unit between launches
+        self.loader: "LoadingScreen | None" = None  # shown until the first weather arrives
+        self.content_width = WINDOW_WIDTH - 2 * PAGE_PADDING  # set from the phone's width in build()
+        # Morning message at 8:00: "on", "off", or None while the user hasn't been asked yet
+        self.morning: str | None = None
+        self.alerts: str | None = None  # temperature change alerts: "on", "off" or None (not asked)
+        self.notify_allowed = False  # the phone has allowed notifications: don't ask again
+        self.notifications = None  # the notifications service, on phones only
+        # When the two notifications arrive (the user picks them in the survey or Settings)
+        self.morning_at = clock(MORNING_HOUR, 0)
+        self.alert_shift = SHIFT_C  # degrees (C) of change, compared with the day before, that trigger an alert
+        self.onboarded = False  # the first-launch survey has been answered
+        self.peeked: set[int] = set()  # screens that already did their "there's more below" nudge
+        # Big fires around the world (for the zoomed-out globe) and the fire-spotting satellites
+        self.world = {"status": "idle", "groups": []}  # status: idle | loading | done | error
+        self.world_places: dict = {}  # place names looked up for tapped world fires
+        try:
+            self.satellites = saved_tles()  # replaced by today's orbits once they arrive
+        except Exception:
+            self.satellites = []
+        self.asked_in_survey = False  # permission was just asked at the end of the survey
+
+    # --- Saved settings ---------------------------------------------------------
+    async def load_settings(self):
+        try:
+            # A storage read that never answers must not keep the app from starting
+            lang = await asyncio.wait_for(self.prefs.get("lang"), 3)
+            unit = await asyncio.wait_for(self.prefs.get("unit"), 3)
+            morning = await asyncio.wait_for(self.prefs.get("morning"), 3)
+            alerts = await asyncio.wait_for(self.prefs.get("alerts"), 3)
+            allowed = await asyncio.wait_for(self.prefs.get("notify_allowed"), 3)
+            morning_time = await asyncio.wait_for(self.prefs.get("morning_time"), 3)
+            alert_shift = await asyncio.wait_for(self.prefs.get("alert_shift"), 3)
+            onboarded = await asyncio.wait_for(self.prefs.get("onboarded"), 3)
+        except Exception:
+            self.onboarded = True  # nothing could be saved either: don't show the survey every time
+            return  # storage unavailable or too slow: keep the defaults
+        self.onboarded = onboarded == "yes"
+        self.morning_at = parse_clock(morning_time, self.morning_at)
+        self.alert_shift = parse_shift(alert_shift, self.alert_shift)
+        if morning in ("on", "off"):
+            self.morning = morning
+        if alerts in ("on", "off"):
+            self.alerts = alerts
+        self.notify_allowed = allowed == "yes"
+        if lang in LANGUAGES:
+            self.lang = lang
+        if unit in ("C", "F"):
+            self.unit = unit
+
+    async def save_setting(self, key: str, value: str):
+        try:
+            await self.prefs.set(key, value)
+        except Exception:
+            pass  # not being able to save a preference shouldn't break the app
+
+    async def run_survey(self):
+        """First launch: the two-step survey, before anything else is shown."""
+        finished = asyncio.Event()
+        survey = Survey(self, finished)
+        # On the page itself, not the overlay: the time picker dialog must open on top of it
+        self.page.controls.clear()
+        self.page.add(survey.control)
+        survey.shown = True
+        await finished.wait()
+        self.page.controls.clear()
+        self.page.update()
+
+    async def set_notify_time(self, kind: str, at: clock):
+        """A new time for the morning message."""
+        self.morning_at = at
+        await self.save_setting("morning_time", clock_text(at))
+        await self.schedule_notifications()
+
+    async def set_alert_shift(self, degrees: float):
+        """How many degrees warmer or colder than the day before trigger a temperature alert."""
+        self.alert_shift = degrees
+        await self.save_setting("alert_shift", f"{degrees:g}")
+        await self.schedule_notifications()
+
+    # --- Language helpers ----------------------------------------------------
+    def t(self, key: str, **fields) -> str:
+        return translate(self.lang, key, **fields)
+
+    def city_name(self, key: str | None = None) -> str:
+        key = key or self.place["key"]
+        if key is None:
+            return self.place["name"]
+        return CITY_NAMES[key] if self.lang == "ka" else key
+
+    def region_name(self, region: str) -> str:
+        return REGION_NAMES.get(region, region) if self.lang == "ka" else region
+
+    def compass(self, deg: float) -> str:
+        return COMPASS[self.lang][round(deg / 45) % 8]
+
+    def when(self, moment: datetime) -> str:
+        today = datetime.now(GEORGIA_TZ).date()
+        if moment.date() == today:
+            day = self.t("when.today")
+        elif moment.date() == today - timedelta(days=1):
+            day = self.t("when.yesterday")
+        else:
+            day = f"{moment.day} {MONTHS[self.lang][moment.month - 1]}"
+        return f"{day}, {moment:%H:%M}"
+
+    # --- Building the interface -----------------------------------------------
+    def fit_to_screen(self):
+        """Work out the sizes that depend on the phone's width (narrow phones are 320-360 wide)."""
+        width = self.page.width or WINDOW_WIDTH
+        if self.page.web or (self.page.platform and self.page.platform.is_desktop()):
+            # The PC window is phone-sized, minus its borders; its reported width settles a moment later
+            width = min(width, WINDOW_WIDTH - 16)
+        width = min(width, 480)
+        self.content_width = width - 2 * PAGE_PADDING
+        fit_map(self.content_width - 26)
+        # The forest window: 10 cells plus the window's own margins and padding
+        forest.SAMPLE_CELL = max(18, min(26, int((width - 24 - 32 - 22) / GRID_SIZE)))
+
+    def build(self):
+        """(Re)create every screen in the current language and draw the saved data."""
+        self.fit_to_screen()
+        self.views = Views(self)
+        self.page.controls.clear()
+        self.page.add(self.views.root)
+        self.views.show_screen(self.screen)
+        self.views.render_all()
+        self.page.update()
+
+    def go_to(self, index: int):
+        self.screen = index
+        self.views.show_screen(index)
+        self.page.update()
+
+    # --- Settings -----------------------------------------------------------
+    def set_language(self, lang: str):
+        if lang == self.lang:
+            return
+        self.lang = lang
+        self.page.run_task(self.save_setting, "lang", lang)
+        self.page.pop_dialog()
+        self.build()
+        self.page.run_task(self.schedule_notifications)  # notifications follow the app's language
+        self.page.show_dialog(settings_sheet(self))  # reopen so the switch is visible in the new language
+
+    def set_unit(self, unit: str):
+        self.unit = unit
+        self.page.run_task(self.save_setting, "unit", unit)
+        self.page.run_task(self.schedule_notifications)
+        self.views.weather.render()
+        self.views.prediction.render()
+        self.page.update()
+
+    # --- Location -------------------------------------------------------------
+    def pick_place(self, key: str | None, name: str | None, lat: float, lon: float):
+        self.place = {"key": key, "name": name, "lat": lat, "lon": lon}
+        self.fire_run = None
+        self.go_to(HOME)
+        self.page.run_task(self.refresh_weather)
+
+    # --- Data -------------------------------------------------------------------
+    async def refresh_weather(self):
+        self.weather_status = "loading"
+        self.prediction_status = "running" if self.weather else "waiting"
+        self.views.render_all()
+        self.loading_step(0.4, "loading.step.apis")
+        self.page.update()
+        if Testing.TESTING:
+            w, series = Testing.test_weather(), Testing.test_fire_weather()
+        else:
+            # Both downloads at once; each is retried, and one failing doesn't sink the other
+            lat, lon = self.place["lat"], self.place["lon"]
+            w, series = await asyncio.gather(
+                with_retry(fetch_current_weather, lat, lon),
+                with_retry(fetch_fire_weather, lat, lon),
+                return_exceptions=True,
+            )
+        if isinstance(w, Exception):
+            self.weather_status = "error"
+            self.prediction_status = "error"
+            self.views.render_all()
+            self.page.update()
+            self._hide_loader()
+            return
+        self.weather, self.weather_status = w, "ready"
+        self.views.weather.render()
+        self.loading_step(0.65, "loading.step.weather")
+        self.page.update()
+        if isinstance(series, Exception):  # live weather is shown, only the fire danger is missing
+            self.fire_days, self.prediction = None, None
+            self.prediction_status = "error"
+            self.views.prediction.render()
+            self.views.sign.render()
+            self.views.shortcuts.render()
+            self.page.update()
+            self._hide_loader()
+            return
+        self.loading_step(0.82, "loading.step.danger")
+        self.fire_days = fire_weather_index(series)
+        await self.run_prediction()
+        self._hide_loader()
+
+    def show_loader(self):
+        self.loader = LoadingScreen(self)
+        self.page.overlay.append(self.loader.control)
+        self.page.update()
+        self.page.run_task(self.loader.pulse)
+
+    def loading_step(self, value: float, key: str):
+        if self.loader:
+            self.loader.step(value, key)
+
+    def _hide_loader(self):
+        if self.loader:
+            loader, self.loader = self.loader, None
+            self.page.run_task(loader.finish)
+            self.peek(self.screen, delay=0.9)  # once the loading screen has faded
+
+    def peek(self, index: int, delay: float = 0.0):
+        """The first time each screen is shown (per start), nudge it to show there is more below."""
+        if index in self.peeked or not self.views:
+            return
+        self.peeked.add(index)
+        hint = self.views.hints[index]
+
+        async def run():
+            await asyncio.sleep(delay)
+            await hint.peek()
+        self.page.run_task(run)
+
+    async def bob_forever(self):
+        """Move the arrow of a visible "More below" pill gently down and up."""
+        down = True
+        while True:
+            await asyncio.sleep(0.7)
+            if not self.views:
+                continue
+            hint = self.views.hints[self.screen]
+            if hint.control.visible:
+                hint.bob(down)
+                down = not down
+                try:
+                    hint.arrow.update()
+                except Exception:
+                    pass
+
+    async def refresh_forever(self):
+        """Fetch the live weather again every 15 minutes; the prediction follows it."""
+        while True:
+            await asyncio.sleep(WEATHER_REFRESH_SECONDS)
+            if not self.animating:
+                await self.refresh_weather()
+
+    async def run_prediction(self):
+        if self._predicting:
+            self._queued = True
+            return
+        self._predicting = True
+        self.prediction_status = "running"
+        self.views.prediction.render()
+        self.views.sign.render()
+        self.views.shortcuts.render()
+        self.page.update()
+        w = self.weather
+        week = [d for d in self.fire_days if d["forecast"]]  # today first
+        today = week[0]["fwi"]
+        p = await asyncio.to_thread(
+            predict_spread,
+            today.fwi,
+            w["wind_direction_10m"], w["wind_speed_10m"],
+            w["is_day"], w["cloud_cover"],
+        )
+        self.prediction = {"weather": w, "result": p, "fwi": today, "week": week}
+        self.prediction_status = "ready"
+        self._predicting = False
+        self.page.run_task(self.schedule_notifications)  # new forecast: new messages and alerts
+        self.views.prediction.render()
+        self.views.sign.render()
+        self.views.shortcuts.render()
+        self.page.update()
+        if self._queued:
+            self._queued = False
+            await self.run_prediction()
+
+    # --- Morning message --------------------------------------------------------------
+    def can_notify(self) -> bool:
+        """Scheduled notifications need the phone app (not the PC window or a browser)."""
+        phones = (ft.PagePlatform.ANDROID, ft.PagePlatform.ANDROID_TV, ft.PagePlatform.IOS)
+        return self.notifications is not None and not self.page.web and self.page.platform in phones
+
+    async def ask_on_start(self):
+        """Ask the phone for notification permission once the app has started. Asked at every
+        start until it's allowed; once allowed, never again. Allowing turns on the 8:00 message
+        and the temperature alerts (unless they were switched off in Settings)."""
+        if not self.can_notify() or self.notify_allowed or self.asked_in_survey:
+            return
+        for _ in range(60):  # wait for the loading screen to go, so the question isn't hidden
+            if self.loader is None:
+                break
+            await asyncio.sleep(0.5)
+        await asyncio.sleep(0.8)
+        try:
+            allowed = await self.notifications.request_permissions()
+        except Exception:
+            return
+        if not allowed:
+            return  # asked again at the next start
+        self.notify_allowed = True
+        await self.save_setting("notify_allowed", "yes")
+        if self.morning is None:
+            self.morning = "on"
+            await self.save_setting("morning", "on")
+        if self.alerts is None:
+            self.alerts = "on"
+            await self.save_setting("alerts", "on")
+        await self.schedule_notifications()
+
+    async def ask_permission(self) -> bool:
+        try:
+            allowed = await self.notifications.request_permissions()
+        except Exception:
+            allowed = False
+        if not allowed:
+            self.page.show_dialog(ft.SnackBar(text(self.t("morning.denied"), color=CARD), bgcolor=INK))
+        else:
+            self.notify_allowed = True
+            await self.save_setting("notify_allowed", "yes")
+        return allowed
+
+    async def set_notifications(self, morning: bool | None = None, alerts: bool | None = None):
+        """Turn the 8:00 message and/or the temperature alerts on or off. Turning one on asks the
+        phone for permission first; if that's refused, it stays off."""
+        turning_on = bool(morning) or bool(alerts)
+        allowed = await self.ask_permission() if turning_on else True
+        if morning is not None:
+            self.morning = "on" if morning and allowed else "off"
+            await self.save_setting("morning", self.morning)
+            if self.morning == "off":
+                await self.cancel_ids(MORNING_ID, MORNING_DAYS)
+        if alerts is not None:
+            self.alerts = "on" if alerts and allowed else "off"
+            await self.save_setting("alerts", self.alerts)
+            if self.alerts == "off":
+                await self.cancel_ids(ALERT_ID, ALERT_SLOTS)
+        self.page.update()
+        await self.schedule_notifications()
+
+    async def schedule_notifications(self):
+        await self.schedule_mornings()
+        await self.schedule_alerts()
+
+    async def cancel_ids(self, first: int, count: int):
+        for i in range(count):
+            try:
+                await self.notifications.cancel(first + i)
+            except Exception:
+                pass
+
+    def channel(self, kind: str):
+        """Android notification channel in the app's language. Its name is fixed when Android first
+        sees it, so each language has its own channel and the other language's one is removed."""
+        t = self.t
+        return ftn.NotificationChannel(
+            id=f"{kind}_{self.lang}", name=t(f"{kind}.setting"), description=t(f"{kind}.setting_detail"),
+        )
+
+    async def drop_other_channels(self):
+        for kind in ("morning", "alert"):
+            for lang in LANGUAGES:
+                if lang != self.lang:
+                    try:
+                        await self.notifications.delete_channel(f"{kind}_{lang}")
+                    except Exception:
+                        pass
+
+    async def post(self, id: int, when: datetime, title: str, body: str, kind: str, picture: str) -> bool:
+        """Hand one notification to the phone; False if notifications are unavailable.
+
+        On the left Android shows the app's sun-and-cloud as a white silhouette (NOTIFY_ICON);
+        on the right the weather picture for that day (`picture`, e.g. "weather_rain.png").
+        Both are Android resources bundled from android_res/ by the build.
+        """
+        try:
+            await self.notifications.schedule(
+                id,
+                when=when,  # no time zone: that time on the phone's own clock
+                title=title,
+                body=body,
+                options=ftn.NotificationOptions(
+                    android=ftn.AndroidOptions(
+                        channel=self.channel(kind),
+                        style=ftn.AndroidBigTextStyle(text=body),  # the whole text, not cut off
+                        color=BAND,
+                        large_icon=ftn.AndroidDrawableBitmap(name="notify_" + picture.removesuffix(".png")),
+                    ),
+                ),
+            )
+            return True
+        except Exception:
+            return False
+
+    def morning_text(self, day: dict) -> tuple[str, str]:
+        """Title and text of one morning's message."""
+        t = self.t
+        hour = self.morning_at.hour
+        temp = hour_value(day.get("hours"), hour)
+        if temp is None:
+            temp = day.get("morning_temp")
+        if temp is None:
+            temp = day["temp"]
+        wind = hour_value(day.get("wind_hours"), hour)
+        if wind is None:
+            wind = day.get("morning_wind")
+        if wind is None:
+            wind = day["wind"]
+        advice = morning_advice({**day, "morning_temp": temp, "danger": day["fwi"].danger})
+        body = t(
+            "morning.body",
+            temp=f"{to_unit(temp, self.unit):.0f}°{self.unit}",
+            wind=f"{wind:.0f}",
+            advice=t(f"morning.advice.{advice}"),
+        )
+        return t("morning.title", city=self.city_name()), body
+
+    async def schedule_mornings(self):
+        """Write the next mornings' messages from the latest forecast and hand them to the phone.
+
+        The phone delivers them at the chosen time (8:00 unless changed) even when the app is
+        closed. The text can't be worked out then (no Python runs), so it is written from the
+        forecast for that hour, and rewritten whenever the forecast, place, language, unit or
+        time changes.
+        """
+        if not self.can_notify() or self.morning != "on" or not self.fire_days or not self.weather:
+            return
+        await self.cancel_ids(MORNING_ID, MORNING_DAYS)
+        await self.drop_other_channels()
+        local_now = datetime.strptime(self.weather["time"], "%Y-%m-%dT%H:%M")  # the place's local time
+        days = [d for d in self.fire_days if d["forecast"]][:MORNING_DAYS]
+        for i, day in enumerate(days):
+            when = datetime.combine(datetime.strptime(day["date"], "%Y-%m-%d").date(), self.morning_at)
+            if when <= local_now:
+                continue  # today's time has passed
+            title, body = self.morning_text(day)
+            if not await self.post(MORNING_ID + i, when, title, body, "morning", day_icon_name(day)):
+                return  # notifications blocked or unavailable: the rest of the app carries on
+
+    def alert_text(self, shift: dict) -> tuple[str, str]:
+        """Title and text of one temperature warning, in the app's language and unit."""
+        t = self.t
+        up = shift["change"] > 0
+        change = abs(shift["change"]) * (1.8 if self.unit == "F" else 1)
+        body = t(
+            "alert.body_up" if up else "alert.body_down",
+            temp=f"{to_unit(shift['temp'], self.unit):.0f}°{self.unit}",
+            change=f"{change:.0f}",
+        )
+        return t("alert.title_up" if up else "alert.title_down", city=self.city_name()), body
+
+    async def schedule_alerts(self):
+        """Warn when it will be much warmer or colder than at the same hour the day before.
+
+        At most one per day, at the first daytime hour that is the chosen number of degrees
+        (7 unless changed) warmer or colder than the same hour the day before. Like the morning
+        message, they are written ahead from the hourly forecast (no Python runs in the
+        background) and rewritten whenever the forecast, place, language, unit or threshold changes.
+        """
+        if not self.can_notify() or self.alerts != "on" or not self.fire_days or not self.weather:
+            return
+        await self.cancel_ids(ALERT_ID, ALERT_SLOTS)
+        await self.drop_other_channels()
+        local_now = datetime.strptime(self.weather["time"], "%Y-%m-%dT%H:%M")
+        series = hourly_series(self.fire_days[-(ALERT_SLOTS + 8):])
+        pictures = {d["date"]: day_icon_name(d) for d in self.fire_days}
+        shifts = daily_shifts(series, local_now, shift_c=self.alert_shift)
+        for i, (when, shift) in enumerate((s["when"], s) for s in shifts[:ALERT_SLOTS]):
+            title, body = self.alert_text(shift)
+            picture = pictures.get(f"{shift['date']:%Y-%m-%d}", "weather_sun.png")
+            if not await self.post(ALERT_ID + i, when, title, body, "alert", picture):
+                return
+
+    async def load_fires(self, e=None):
+        if self._loading_fires:
+            return
+        self._loading_fires = True
+        try:
+            await self._load_fires()
+        finally:
+            self._loading_fires = False
+
+    async def load_world(self):
+        """Big fires around the world (last 48 h) and today's satellite orbits, for the globe."""
+        if self.world["status"] == "loading":
+            return
+        self.world = {"status": "loading", "groups": []}
+        try:
+            if Testing.TESTING:
+                detections = Testing.test_world_fires()
+            else:
+                detections = await asyncio.to_thread(fetch_fires, "world", WORLD_DAYS)
+            groups = await asyncio.to_thread(big_world_fires, detections)
+            # Inside Georgia the Georgian rules apply (every fire, the factory list), not these
+            groups = [g for g in groups if not in_georgia(g["lat"], g["lon"])]
+            self.world = {"status": "done", "groups": groups}
+        except Exception:
+            self.world = {"status": "error", "groups": []}
+        if not Testing.TESTING:
+            try:
+                self.satellites = await asyncio.to_thread(fetch_tles)
+            except Exception:
+                pass
+        if self.views:
+            self.views.fires.render()
+            self.page.update()
+
+    async def orbit_forever(self):
+        """While Fires is open, move the satellites along every few seconds."""
+        while True:
+            await asyncio.sleep(8)
+            if not self.views or self.screen != FIRES_HAPPENING:
+                continue
+            self.views.fires.fire_map.render_satellites()
+            try:
+                self.views.fires.fire_map.map.update()
+            except Exception:
+                pass
+
+    async def _load_fires(self):
+        self.fires = {"status": "loading", "total": 0, "groups": {}}
+        self._render_fires()
+        self.page.run_task(self.load_world)
+        try:
+            detections = Testing.test_fires() if Testing.TESTING else await asyncio.to_thread(fetch_fires)
+        except Exception:
+            self.fires["status"] = "nasa_error"
+            self._render_fires()
+            return
+
+        self.fires.update(status="checking", total=len(detections))
+        self._render_fires()
+        # One fire usually shows up as several detections a few hundred metres apart:
+        # group them by ~1 km cell, keep the newest, and count the rest.
+        groups = self.fires["groups"]
+        history: dict[str, list[dict]] = {}  # earlier detections around each industrial site
+        # Test fires already carry an address, so they skip the OpenStreetMap look-up
+        located = iter(detections) if Testing.TESTING else iter_fires_in_georgia(detections, self.lang)
+        while True:
+            try:
+                fire = await asyncio.to_thread(next, located, None)
+            except Exception:
+                self.fires["status"] = "lookup_error"
+                self._render_fires()
+                return
+            if fire is None:
+                break
+            cell = (round(float(fire["latitude"]), 2), round(float(fire["longitude"]), 2))
+            group = groups.get(cell)
+            if group is None:
+                industrial = await self._industrial_heat(fire, detections, history)
+                groups[cell] = {"fire": fire, "count": 1, "industrial": industrial, "frp_max": float(fire["frp"])}
+            else:
+                group["count"] += 1
+                group["frp_max"] = max(group.get("frp_max", 0.0), float(fire["frp"]))
+                if detected_at(fire) > detected_at(group["fire"]):
+                    group["fire"] = fire
+            self._render_fires()
+        self.fires["status"] = "done"
+        self.fires["checked"] = datetime.now(GEORGIA_TZ)
+        self._render_fires()
+
+    async def _industrial_heat(self, fire: dict, detections: list[dict], history: dict) -> dict | None:
+        """{"site", "days"} when a hot spot sits at a factory and keeps coming back, else None."""
+        lat, lon = float(fire["latitude"]), float(fire["longitude"])
+        site = nearby_site(lat, lon)
+        if site is None:
+            return None
+        if site["en"] not in history:
+            try:
+                if Testing.TESTING:
+                    history[site["en"]] = Testing.test_history()
+                else:
+                    history[site["en"]] = await asyncio.to_thread(fetch_history, site["lat"], site["lon"])
+            except Exception:
+                history[site["en"]] = []  # no history: judge on the last 5 days alone
+        seen = days_seen(lat, lon, history[site["en"]] + detections)
+        return {"site": site, "days": seen} if seen >= MIN_DAYS_SEEN else None
+
+    def _render_fires(self):
+        self.views.fires.render()
+        self.views.shortcuts.render()
+        self.page.update()
+
+
+    async def pulse_forever(self):
+        """A thin ring in each dot's colour grows out of it and fades, every couple of seconds,
+        while Fires is open. Small and slow on purpose: it shows the fires are live, it doesn't
+        make a field fire look like a disaster."""
+        grow = ft.Animation(duration=1600, curve=ft.AnimationCurve.EASE_OUT)
+        reset = ft.Animation(duration=0)
+        while True:
+            rings = self.views.fires.fire_map.rings if self.views else []
+            if self.screen != FIRES_HAPPENING or not rings:
+                await asyncio.sleep(0.5)
+                continue
+            for ring in rings:
+                ring.animate_scale = ring.animate_opacity = reset
+                ring.scale, ring.opacity = 1.0, 0.7
+            self.page.update()
+            await asyncio.sleep(0.05)
+            for ring in rings:
+                ring.animate_scale = ring.animate_opacity = grow
+                ring.scale, ring.opacity = 2.2, 0.0
+            self.page.update()
+            await asyncio.sleep(2.2)

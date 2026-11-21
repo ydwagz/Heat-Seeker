@@ -2,7 +2,7 @@
 
 import pytest
 
-from main import day_icon_name
+from ui.home import day_icon_name
 
 
 @pytest.mark.parametrize(

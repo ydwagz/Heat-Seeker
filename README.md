@@ -1,8 +1,10 @@
 # Heat-Seeker
 
+**Version 2.0 "Lookout"** — named after the fire lookout towers where rangers watch forests for smoke. Heat-Seeker now keeps watch the same way, over Georgia and the whole world, with the satellites as its lookouts.
+
 A Python-based application that combines a **Heat Risk Checker** and a **Fire Spread Simulator** to analyze weather conditions and simulate how wildfires spread.
 
-It is built with [Flet](https://flet.dev), so the same code runs as a **Windows desktop app** and as an **Android app (APK)**. It uses live weather for any place in Georgia, predicts how a forest fire would behave in that weather, and shows fires that NASA satellites have spotted in Georgia over the last 5 days, in **English and Georgian**.
+It is built with [Flet](https://flet.dev), so the same code runs as a **Windows desktop app** and as an **Android app (APK)**. It uses live weather for any place in Georgia, predicts how a forest fire would behave in that weather, shows fires that NASA satellites have spotted in Georgia over the last 5 days and the large fires around the world over the last 48 hours, and where those satellites are right now, in **English and Georgian**.
 
 ---
 
@@ -194,12 +196,28 @@ Heat-Seeker/
 ├── docs/screenshots/          Screenshots used in this README
 ├── tests/                     Automated checks (python -m pytest tests)
 └── Application/
-    ├── main.py                The app: screens, survey, map, notifications, settings
+    ├── main.py                Starts the app (window, theme, first launch)
+    ├── app.py                 The app's state: settings, data loading, notifications, navigation
     ├── translations.py        All interface and notification text in English and Georgian
     ├── Testing.py             Test mode values
     ├── pyproject.toml         Android build settings (name, version, icon, splash)
     ├── .env                   FIRMS_KEY (not committed)
-    ├── core/
+    ├── ui/                    One file per screen, plus the pieces they share
+    │   ├── home.py            Home: weather, danger gauge, fire cases, next 7 days
+    │   ├── fire_risk.py       Fire Risk: big gauge, fire simulation window, heat calculator
+    │   ├── fires.py           Fires: satellite map, world fires, satellites, fire list
+    │   ├── survey.py          The first-launch survey
+    │   ├── sheets.py          Place search and Settings
+    │   ├── navigation.py      Header, glass tab bar, scrolling hints
+    │   ├── views.py           Builds all screens in the chosen language
+    │   ├── loading.py         The loading screen
+    │   ├── dial.py            The fire danger gauge
+    │   ├── forest.py          The simulation forest grid
+    │   ├── pickers.py         Time and temperature-change pickers
+    │   ├── widgets.py         Text styles, cards, pills, buttons
+    │   ├── geo.py             Georgia's outline and the map box size
+    │   └── theme.py           Colours, fonts and sizes
+    ├── core/                  The science and data, no screen code
     │   ├── heat.py            Heat Index, live weather, forecast and place search (Open-Meteo)
     │   ├── fwi.py             Fire Weather Index and danger classes
     │   ├── fire_sim.py        Forest fire simulation and the 300-forest prediction

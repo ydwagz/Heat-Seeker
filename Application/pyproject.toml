@@ -3,7 +3,7 @@
 
 [project]
 name = "heat-seeker"
-version = "1.8.0"
+version = "2.0.0"
 description = "Heat risk, fire risk and live fires for Georgia"
 requires-python = ">=3.12"
 # Only what the app needs on a phone (requirements.txt one folder up is for the PC and also

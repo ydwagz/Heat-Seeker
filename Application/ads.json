@@ -1,0 +1,6 @@
+{
+  "_about": "Ad spaces of the web version. Give a space an image (a file in assets/, e.g. \"/ads/bakery.png\") and a link to show an ad there; leave image empty for \"Your ad here\". Sizes: left and right 300 x 600 (160 x 600 on smaller screens), banner 320 x 50.",
+  "left": {"image": "", "link": ""},
+  "right": {"image": "", "link": ""},
+  "banner": {"image": "", "link": ""}
+}

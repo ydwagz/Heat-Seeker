@@ -111,11 +111,12 @@ class ScrollHint:
 
 
 def screen(app: "App", *sections: ft.Control, footer: ft.Control | None = None,
-           tabs: bool = True) -> tuple[ft.Container, ScrollHint]:
+           tabs: bool = True, bottom_extra: int = 0) -> tuple[ft.Container, ScrollHint]:
     """Pad sections, separate them with space and a hairline, and let the screen scroll on its own.
 
     A footer stays pinned under the scrolling part, 20px above the tab bar, so it is never cut off.
-    `tabs=False` for a screen shown without the tab bar (the simulation).
+    `tabs=False` for a screen shown without the tab bar (the simulation). `bottom_extra` is what
+    else sits on top of the tab bar (the web version's ad banner), so the last card stays clear of it.
     """
     controls = []
     for section in sections:
@@ -129,11 +130,13 @@ def screen(app: "App", *sections: ft.Control, footer: ft.Control | None = None,
     hint = ScrollHint(app, column)
     if not tabs:  # no tab bar under this screen: the pill sits near the bottom edge
         hint.control.bottom = 16
+    else:
+        hint.control.bottom += bottom_extra
     scrolling = ft.Container(
         left=0, top=0, right=0, bottom=0,
         content=column,
         padding=ft.Padding.only(left=PAGE_PADDING, right=PAGE_PADDING, top=16,
-                                bottom=(NAV_SPACE if tabs else 0) + 24 if footer is None else 16),
+                                bottom=(NAV_SPACE + bottom_extra if tabs else 0) + 24 if footer is None else 16),
     )
     scrolling = ft.Stack([scrolling, hint.control], expand=True)
     if footer is None:
@@ -182,20 +185,20 @@ class Header:
         )
         logo = ft.Image(src="/brand/heat_seeker_mark.png", width=40, height=26, fit=ft.BoxFit.CONTAIN,
                         color=CARD, color_blend_mode=ft.BlendMode.SRC_IN)
-        top = ft.Row(
-            [
-                ft.Row(
-                    [logo, display("Heat-Seeker", size=25, color=CARD), test_tag(app) if Testing.TESTING else ft.Container()],
-                    spacing=8,
-                    tight=True,
-                ),
-                ft.IconButton(
-                    ft.CupertinoIcons.GEAR_ALT, icon_color=CARD, icon_size=24, tooltip=t("settings"),
-                    on_click=lambda e: app.page.show_dialog(settings_sheet(app)),
-                ),
-            ],
-            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+        # The pieces are kept so the web version's top bar on a computer can lay them out in one row
+        self.brand = ft.Row(
+            [logo, display("Heat-Seeker", size=25, color=CARD), test_tag(app) if Testing.TESTING else ft.Container()],
+            spacing=8,
+            tight=True,
         )
+        self.gear = ft.IconButton(
+            ft.CupertinoIcons.GEAR_ALT, icon_color=CARD, icon_size=24, tooltip=t("settings"),
+            on_click=lambda e: app.page.show_dialog(settings_sheet(app)),
+        )
+        self.location = location
+        if getattr(app, "layout", None) and app.layout[0] == "wide":
+            return  # the web version on a computer: ui/web_layout.py builds the bar
+        top = ft.Row([self.brand, self.gear], alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
         self.control = ft.Container(
             bgcolor=BAND,
             content=ft.SafeArea(

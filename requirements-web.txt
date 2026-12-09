@@ -1,0 +1,8 @@
+# What the web version needs on a server (Dockerfile). No flet-desktop: a server has no window,
+# and no flet-notifications: a browser can't show them.
+flet==1.1.4
+flet-web==1.1.4
+flet-map==1.1.4
+requests==2.34.2
+python-dotenv==1.2.4
+truststore==0.10.5

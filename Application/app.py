@@ -42,6 +42,8 @@ from translations import (
     translate,
 )
 from ui import forest
+from ui import web_layout
+from ui.ads import NARROW_MAX, layout_for, load_ads, web_frame
 from ui.fires import detected_at
 from ui.forest import GRID_SIZE
 from ui.geo import GEORGIA, GEORGIA_TZ, fit_map, in_georgia
@@ -115,6 +117,13 @@ class App:
         self._queued = False
         self._loading_fires = False
         self.views: "Views | None" = None
+        # The web version: ad spaces from ads.json, and how the browser window is laid out
+        self.ads = load_ads() if page.web else {}
+        self.layout = layout_for(page.width) if page.web else None
+        self.frame: ft.Control | None = None  # the app's own column in the browser
+        self.resize_due, self.resize_waiting = 0.0, False
+        if page.web:
+            page.on_resize = self.on_resize
         self.prefs = ft.SharedPreferences()  # remembers language and unit between launches
         self.loader: "LoadingScreen | None" = None  # shown until the first weather arrives
         self.content_width = WINDOW_WIDTH - 2 * PAGE_PADDING  # set from the phone's width in build()
@@ -181,7 +190,7 @@ class App:
         onboarding = Onboarding(self, finished)
         # On the page itself, not the overlay: the time picker dialog must open on top of it
         self.page.controls.clear()
-        self.page.add(onboarding.control)
+        self.page.add(self.framed(onboarding.control, with_ads=False))
         onboarding.shown = True
         await finished.wait()
         self.page.controls.clear()
@@ -229,7 +238,14 @@ class App:
     def fit_to_screen(self):
         """Work out the sizes that depend on the phone's width (narrow phones are 320-360 wide)."""
         width = self.page.width or WINDOW_WIDTH
-        if self.page.web or (self.page.platform and self.page.platform.is_desktop()):
+        if self.page.web and self.layout[0] == "wide":
+            # A browser on a computer: Today's cards sit two side by side (ui/web_layout.py)
+            self.content_width = web_layout.column_width(width, self.layout[1])
+            forest.SAMPLE_CELL = 26
+            return
+        if self.page.web:
+            width = min(width, NARROW_MAX)  # a phone's browser: the phone layout, full width
+        elif self.page.platform and self.page.platform.is_desktop():
             # The PC window is phone-sized, minus its borders; its reported width settles a moment later
             width = min(width, WINDOW_WIDTH - 16)
         width = min(width, 480)
@@ -241,15 +257,52 @@ class App:
     def build(self):
         """(Re)create every screen in the current language and draw the saved data."""
         self.fit_to_screen()
-        self.views = Views(self)
+        self.views = Views(self, layout=("wide" if self.layout[0] == "wide" else "banner") if self.page.web else "phone")
         self.page.controls.clear()
-        self.page.add(self.views.root)
+        self.page.add(self.framed(self.views.root))
         self.views.show_screen(self.screen)
         self.views.render_all()
         self.page.update()
         self.page.run_task(self.views.today.burn_forever)
         if self.screen == SIMULATION:
             self.page.run_task(self.views.sim.play)
+
+    def framed(self, content: ft.Control, with_ads: bool = True) -> ft.Control:
+        """In a browser, place the app in its column, with the ad columns on a wide screen."""
+        if not self.page.web:
+            return content
+        if self.layout[0] == "wide" and with_ads:
+            self.frame = None
+            return content  # Views built the website layout, ads and all
+        self.frame = web_frame(self, content, self.layout, with_ads)
+        return self.frame
+
+    def on_resize(self, e: ft.PageResizeEvent):
+        """Browser window resized: switch between the side columns and the phone banner when the
+        width crosses a breakpoint; on a phone layout, follow the new width."""
+        layout = layout_for(e.width)
+        if layout == self.layout:
+            if layout[0] == "narrow" and self.frame is not None:
+                self.frame.controls[0].width = min(e.width, NARROW_MAX)
+                self.frame.update()
+                return
+            if layout[0] == "wide" and self.views is not None:
+                # The cards are sized to the window: redraw once the resizing pauses
+                self.resize_due = asyncio.get_running_loop().time() + 0.4
+                if not self.resize_waiting:
+                    self.resize_waiting = True
+                    self.page.run_task(self._rebuild_after_resize)
+            return
+        self.layout = layout
+        if self.views is not None:
+            self.build()
+
+    async def _rebuild_after_resize(self):
+        loop = asyncio.get_running_loop()
+        while loop.time() < self.resize_due:
+            await asyncio.sleep(self.resize_due - loop.time())
+        self.resize_waiting = False
+        self.build()
 
     def go_to(self, index: int):
         if index == SIMULATION and self.screen != SIMULATION:

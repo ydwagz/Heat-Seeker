@@ -1,0 +1,11 @@
+# Kept out of the web container: the key (set it on the host instead), build output, the venv
+**/.env
+Application/build/
+env/
+**/__pycache__/
+.pytest_cache/
+.git/
+docs/
+tests/
+validation/
+scripts/

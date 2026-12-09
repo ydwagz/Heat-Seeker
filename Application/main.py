@@ -70,7 +70,7 @@ async def main(page: ft.Page):
         app.notifications = ftn.Notifications(android_default_icon=NOTIFY_ICON)  # registers with the page; used for the 8:00 message
     await app.load_settings()  # saved language and unit, before anything is drawn
     if not app.onboarded:
-        await app.run_survey()  # first launch: language, unit and notification times
+        await app.run_onboarding()  # first launch: language, what the app does, and the warnings
     app.show_loader()
     app.loading_step(0.25, "loading.step.info")
     app.build()

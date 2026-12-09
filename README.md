@@ -1,76 +1,99 @@
 # Heat-Seeker
 
-**Version 2.0 "Lookout"** — named after the fire lookout towers where rangers watch forests for smoke. Heat-Seeker now keeps watch the same way, over Georgia and the whole world, with the satellites as its lookouts.
+**Version 2.1 "Lookout"**. Fire lookout towers are where rangers watch forests for smoke. Heat-Seeker keeps the same kind of watch over Georgia, with NASA's satellites as its lookouts.
 
-A Python-based application that combines a **Heat Risk Checker** and a **Fire Spread Simulator** to analyze weather conditions and simulate how wildfires spread.
+Heat-Seeker warns people in Georgia about wildfire danger and helps them keep forests from burning. It answers one question first: how likely is a forest fire today, here, and what should I do about it? Everything else is one tap away: why the danger is what it is, the week ahead, the fires satellites have spotted, and a simulation of what a dropped cigarette would do to a forest in today's weather.
 
-It is built with [Flet](https://flet.dev), so the same code runs as a **Windows desktop app** and as an **Android app (APK)**. It uses live weather for any place in Georgia, predicts how a forest fire would behave in that weather, shows fires that NASA satellites have spotted in Georgia over the last 5 days and the large fires around the world over the last 48 hours, and where those satellites are right now, in **English and Georgian**.
+It is built with [Flet](https://flet.dev), so the same Python code runs as a desktop app on Windows or Linux and as an Android app. It uses live weather for any place in Georgia and works in **English and Georgian**.
+
+Version 2.1 is a redesign. Version 2.0 opened on a weather screen, and people who tried it looked at the first screen, scrolled once and never found the rest. Now the first screen says the danger in one word, and every card on it opens the screen behind it.
 
 ---
 
-## Screenshots (v1.7)
+## Screenshots
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/survey-language.png" width="230" alt="First launch, step 1: language and unit"><br><b>First launch</b>: language and unit</td>
-    <td align="center"><img src="docs/screenshots/survey-notifications.png" width="230" alt="First launch, step 2: notification times"><br><b>First launch</b>: notifications</td>
-    <td align="center"><img src="docs/screenshots/home.png" width="230" alt="Home screen with live weather"><br><b>Home</b> (live weather)</td>
+    <td align="center"><img src="docs/screenshots/today.png" width="230" alt="Today screen on a day of extreme fire danger"><br><b>Today</b>: the answer first*</td>
+    <td align="center"><img src="docs/screenshots/today-doors.png" width="230" alt="Today screen, the cards below the danger"><br><b>Today</b>: cards that open each screen*</td>
+    <td align="center"><img src="docs/screenshots/today-bottom.png" width="230" alt="Today screen, the week, heat and weather"><br><b>Today</b>: week, heat and weather*</td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/home-hot-test.png" width="230" alt="Home screen on a hot day"><br><b>Home</b> on a hot, dry day*</td>
-    <td align="center"><img src="docs/screenshots/fire-risk.png" width="230" alt="Fire Risk screen"><br><b>Fire Risk</b>*</td>
-    <td align="center"><img src="docs/screenshots/forest.png" width="230" alt="Fire simulation window"><br><b>Fire simulation</b>*</td>
+    <td align="center"><img src="docs/screenshots/actions.png" width="230" alt="What you can do sheet with a Call 112 button"><br><b>What you can do</b>*</td>
+    <td align="center"><img src="docs/screenshots/simulation.png" width="230" alt="Forest fire simulation"><br><b>What a fire would do here</b>*</td>
+    <td align="center"><img src="docs/screenshots/today-calm.png" width="230" alt="Today screen on a cold, rainy day"><br><b>Today</b> on a calm day*</td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/fires-map.png" width="230" alt="Fires map with a fire's info box"><br><b>Fires</b>: tap a dot*</td>
-    <td align="center"><img src="docs/screenshots/fires-list.png" width="230" alt="Fires map and list"><br><b>Fires</b>: map and list*</td>
-    <td align="center"><img src="docs/screenshots/settings.png" width="230" alt="Settings sheet"><br><b>Settings</b></td>
+    <td align="center"><img src="docs/screenshots/forecast.png" width="230" alt="Forecast screen with the danger gauge"><br><b>Forecast</b>*</td>
+    <td align="center"><img src="docs/screenshots/forecast-why.png" width="230" alt="Forecast screen, the reasons for the danger"><br><b>Forecast</b>: why*</td>
+    <td align="center"><img src="docs/screenshots/fires.png" width="230" alt="Fires screen with the satellite map"><br><b>Fires</b>*</td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/home-full.png" width="230" alt="The whole Home screen"><br><b>Home</b>, whole screen</td>
-    <td align="center"><img src="docs/screenshots/home-georgian.png" width="230" alt="The whole Home screen in Georgian"><br><b>Georgian</b></td>
+    <td align="center"><img src="docs/screenshots/fires-tap.png" width="230" alt="Fires map with a fire's info box"><br><b>Fires</b>: tap a dot*</td>
+    <td align="center"><img src="docs/screenshots/fire-details.png" width="230" alt="Details of one fire"><br><b>Fires</b>: one fire*</td>
+    <td align="center"><img src="docs/screenshots/today-georgian.png" width="230" alt="Today screen in Georgian"><br><b>Georgian</b>*</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/onboarding-language.png" width="230" alt="First launch, step 1: language"><br><b>First launch</b>: 1 of 3</td>
+    <td align="center"><img src="docs/screenshots/onboarding-what.png" width="230" alt="First launch, step 2: what the app does"><br><b>First launch</b>: 2 of 3</td>
+    <td align="center"><img src="docs/screenshots/onboarding-warnings.png" width="230" alt="First launch, step 3: warnings"><br><b>First launch</b>: 3 of 3</td>
   </tr>
 </table>
 
-\* Taken in test mode (see [Test mode](#test-mode)) with made-up weather (38 °C, 15% humidity, 25 km/h wind) and sample fires, to show what the app looks like when the danger is high. The amber **Test data** tag marks these.
+\* Taken in test mode (see [Test mode](#test-mode)) with made-up weather and sample fires. The dangerous day is 38 °C, 15% humidity and a 25 km/h wind; the calm day is 10 °C, 84% humidity and rain. The amber **Test data** tag marks these. The older screenshots (v1.7) are kept in [`docs/screenshots/v1.7`](docs/screenshots/v1.7).
 
 ---
 
 ## Features
 
 ### First launch
-- **A two-step welcome survey**, each step on its own page: choose the **language** (English or Georgian) and the **temperature unit** (°C or °F), then switch the two **notifications** on or off and pick **the time each one arrives** (8:00 by default). Everything can be changed later in Settings.
+Three short steps, with a bar showing where you are:
+1. **Language.** English or Georgian, asked in both languages.
+2. **What Heat-Seeker does**, in three lines with a picture each: it tells you how likely a forest fire is today, it shows the fires satellites have spotted in Georgia, and it shows what a fire would do in today's weather.
+3. **Warnings.** The morning message and the big temperature change warning, each with a switch and its time or number of degrees. On Android, permission for notifications is asked when you press Start.
 
-### Home
-- **Live weather** for Tbilisi or any town in Georgia (Open-Meteo): a big temperature, a weather picture that follows the sky, and humidity, wind (with direction) and cloud cover as icons and numbers.
-- **Today's fire danger** as a small gauge next to the temperature, from the Fire Weather Index, on one colour scale: green = low, yellow = moderate, orange = high, red = extreme. Tapping it opens Fire Risk.
-- **Heat risk** as a coloured pill (Safe, Caution, Extreme caution, Danger, Extreme danger) with the "feels like" temperature, from the Heat Index formula.
-- **If a fire starts today**: how much of a forest would burn with today's weather in three cases, *heat alone*, *broken glass* (it can focus sunlight onto dry leaves, so only by day) and *cigarette butts* (thrown into dry grass, by day or night), each worked out on 300 simulated forests.
-- **Start fire simulation** opens a window with a 10×10 forest and animates a fire spreading with the real wind direction and strength; an X closes it when the fire is out.
-- **Next 7 days**: one row per day with the date, weather picture, top temperature and fire danger, today framed, and the riskiest day named underneath.
-- **Change place**: search any town or village in Georgia, or pick one of 8 cities.
+The app uses °C, which is what Georgia uses. °F can be picked in Settings.
 
-### Fire Risk
-- **A large fire danger gauge** with the danger in one word, the weather behind it as icons and numbers, and an **i** button with the explanation and today's advice.
-- **Check any temperature**: the heat risk for any temperature and humidity.
+### Today
+- **Fire danger today** in one big word, on its colour: Very low, Low, Moderate, High, Very high or Extreme. Under it, one sentence on what that means and a six-colour scale with a marker on today's level. The danger is always written as a word as well as shown as a colour.
+- **What you can do**: a sheet with three or four things to do at today's level, such as "Don't park on dry grass", a red **Call 112** button for when you see smoke or fire, and one line on why it matters.
+- **What a fire would do here**: a small forest where a dropped cigarette catches and spreads with today's wind and danger, again and again. Under it: how many of 100 trees would burn. On a day when no fire can start, the cigarette just lies there.
+- **Fires near you**: a small map of Georgia with the fires of the last 5 days, and how far the nearest one is.
+- **The week ahead**: seven bars in the danger colours, and the worst day by name, or "Low fire danger all week".
+- **For you: heat**: how hot it feels, from the Heat Index, with advice for people.
+- **The weather** now: temperature, humidity, wind with its direction, and cloud.
+
+Each card opens its own screen: the forest opens the simulation, the map opens Fires, the week opens Forecast.
+
+### What a fire would do here
+A full-screen 10×10 forest. Pick a cause: **Heat alone**, **Broken glass** (it focuses sunlight onto dry leaves, so only by day) or **Cigarette** (day or night). The fire spreads step by step with today's wind, then the result counts up: the average share of trees that burn over 300 simulated forests, how many forests catch at all, and the worst one. **Play again** runs a new forest.
+
+### Forecast
+- **The danger gauge** with today's level in one word.
+- **Why the danger is what it is**, in three plain reasons: how many days it has been dry, how strong the wind is and which way a fire would run, and how hot and dry the air is.
+- An **ⓘ** button explains the Fire Weather Index and the value behind each level.
+- **The next 7 days**: one row per day with the date, weather picture, top temperature and danger, and the worst day named underneath.
+- **Heat check**: how hot any temperature and humidity would feel.
 
 ### Fires
-- **A satellite map of the Earth** (real photos with borders and place names) that opens on Georgia. Pinch with two fingers or use **+ / −** to zoom; drag to move; the **⌖** button jumps back to Georgia. It is a native map, so zooming and moving are smooth.
-- **Fires around the world**: zoomed out, the map shows the **large fires everywhere** from the last 48 hours (NASA FIRMS, ~70,000 detections), with the same rules as in Georgia: nearby detections are one fire, the dot's colour and size follow its heat and spread, and small and medium fires outside Georgia are left out.
-- **The fire-spotting satellites** (NOAA-21, NOAA-20, Suomi NPP, Aqua and Terra) where they are right now, with the rest of their orbit as a dashed line, from their published orbits (CelesTrak). They move along every few seconds.
-- **Fires as dots** (NASA VIIRS NOAA-21, last 5 days, checked against OpenStreetMap so only fires inside Georgia are shown). Each dot is **yellow, orange or red and larger** for a hotter, wider fire, paler once it is over a day old, with a soft pulse. **Tapping a dot** shows a small box with the fire's size, place, time and fire power.
-- **A big count of active fires** and **a list** with place and time; tapping a fire shows its details and a Google Maps link.
-- **Likely industrial heat**: in Georgia, a hot spot within 2 km of a known heat-producing site (19 sites, such as the Zestaponi Ferroalloy Factory, the Rustavi plants and the Gardabani power stations) that was also seen on another day in the last 15 days. Elsewhere, where there is no list of sites, a small fixed hot spot (at most 8 detections a day in the same 1 km) seen again on another day, like a gas flare or a plant. Shown in grey, not counted as a fire.
+- **One line that answers first**: "5 fires in Georgia in the last 5 days" in red, or "No fires in Georgia in the last 5 days" in green.
+- **A satellite map** (real photos with borders and place names) that opens on Georgia. Pinch or use **+ / −** to zoom, drag to move, **⌖** to jump back to Georgia.
+- **Fires as dots**, yellow, orange or red and larger for a hotter, wider fire, paler once over a day old, with a soft pulse. Tapping a dot shows its size, place, time and fire power.
+- **Fires around the world**: zoomed out, the large fires everywhere from the last 48 hours.
+- **The fire-spotting satellites** (NOAA-21, NOAA-20, Suomi NPP, Aqua and Terra) where they are right now, with the rest of their orbit as a dashed line.
+- **A list** of the fires, newest first, with place, time and size. Tapping one opens its details: when it was seen, how big it is, how far it is from your town, its fire power and a Google Maps button.
+- **Factory heat, not a fire**: a hot spot within 2 km of one of 19 known industrial sites in Georgia (such as the Zestaponi Ferroalloy Factory) that was also seen on another day in the last 15 days is shown in grey and not counted as a fire.
 
 ### Notifications (Android)
-- **Morning weather message** every day at the chosen time: the temperature and wind for that hour, and what the day is good for (*good for camping*, *good for the beach*, *too dangerous to go outside*, …).
-- **Temperature change warning** when it gets warmer or colder than at the same time the day before by the number of degrees you choose (7° unless changed), between 9:00 and 21:00.
-- Both use the app's language and unit, show the app icon on the left and the day's weather picture on the right, and arrive even when the app is closed. Permission is asked once at the end of the first-launch survey, and again at each start until it is allowed.
+- **Morning message** every day at the chosen time: the temperature and wind for that hour, and what the day is good for (*good for camping*, *good for the beach*, *too dangerous to go outside*, …).
+- **Big temperature change** when it gets warmer or colder than at the same time the day before by the number of degrees you choose (7° unless changed), between 9:00 and 21:00.
+- Both use the app's language and unit, show the app icon and the day's weather picture, and arrive even when the app is closed.
 
 ### Everywhere
-- **English and Georgian**, °C and °F, remembered between launches. Place names from search and OpenStreetMap come in the chosen language.
-- **One loading screen** with a progress bar and a short line saying what is happening.
-- **Fits any phone width**: the gauge, the map and the forest size themselves to the screen. When a screen goes on below the edge, it glides a little the first time it opens and shows a "More below" pill.
+- **Settings** (the gear): language, °C or °F, and the two warnings.
+- **Change place**: search any town or village in Georgia, or pick one of 8 cities.
+- **Loading**: the six danger colours light up one by one while the weather and fires load, then the cards rise in.
+- **Fits any phone width**, checked at 360 px in both languages. When a screen goes on below the edge, a "More below" button says so.
 
 ---
 
@@ -120,9 +143,9 @@ How hot it *feels* combines temperature and humidity: sweat cannot cool the body
 | 103 – 125 °F | Danger |
 | 125 °F (52 °C) and above | Extreme danger |
 
-The "feels like" temperature on Home is this Heat Index converted back to °C or °F.
+The "feels like" temperature on Today's heat card, and in the heat check on Forecast, is this Heat Index converted back to °C or °F.
 
-### "If a fire starts today": the forest simulation
+### "What a fire would do here": the forest simulation
 
 [`core/fire_sim.py`](Application/core/fire_sim.py) runs **300 simulated 10×10 forests** for each case and shows the average share of trees that burn. It turns the real fire danger into a picture: the percentages illustrate the danger level, they are not a forecast of a real fire.
 
@@ -140,7 +163,12 @@ The "feels like" temperature on Home is this Heat Index converted back to °C or
 Fires come from **NASA FIRMS**, the VIIRS instrument on the NOAA-21 satellite (375 m pixels), in [`core/nasa_firms.py`](Application/core/nasa_firms.py) and [`core/world_fires.py`](Application/core/world_fires.py).
 
 - **One fire, not many dots:** detections in the same ~1 km cell (0.01°) are one fire; the app keeps the newest and counts the rest.
-- **Georgia:** every fire in the last 5 days. Each detection is checked against OpenStreetMap, so only fires inside Georgia count.
+- **Georgia:** every fire in the last 5 days. NASA answers for a rectangle around Georgia, so it also returns fires in Russia, Armenia, Azerbaijan and Turkey. The app sorts them in three steps:
+  1. A fire more than 8 km outside Georgia's outline is dropped straight away, with no internet needed. The outline is simplified, so 8 km is the safety margin.
+  2. A fire more than 8 km inside the outline goes on the map at once, labelled "Finding the place…" until OpenStreetMap names it.
+  3. A fire within 8 km of the border is shown only once OpenStreetMap says it is in Georgia, as before.
+
+  OpenStreetMap allows one request a second, so the names it returns are saved, one set per language, and the next launch needs no request for a fire it has already named. On five October days with 27 fire spots, this cut the lookups from 27 to 5, and to 0 on the next launch.
 - **The rest of the world:** the last 48 hours (about 70,000 detections), same rules, but only **large** fires are kept.
 - **Size and colour of a dot** ([`core/fire_marks.py`](Application/core/fire_marks.py)):
   - **red (large):** strongest heat ≥ 40 MW, or 6+ detections;
@@ -185,7 +213,7 @@ pip install -r requirements-dev.txt
 python -m pytest tests
 ```
 
-**305 checks** in `tests/`:
+**465 checks** in `tests/`:
 
 | File | What it checks |
 |---|---|
@@ -193,7 +221,8 @@ python -m pytest tests
 | `test_heat.py` | Heat Index against 9 values from the NOAA heat index chart, and the heat risk levels |
 | `test_fire_sim.py` | wind direction, fire spreading only to neighbours, fires always burning out, a higher FWI burning more |
 | `test_fire_marks.py` | dot colour and size from heat, spread and age |
-| `test_nasa_firms.py` | distances, the industrial-site check, `days_seen`, and the Georgia filter (with the network faked) |
+| `test_nasa_firms.py` | distances, the industrial-site check, `days_seen`, the border check against Georgia's outline, saved place names, and the one-request-a-second lookups (with the network faked) |
+| `test_briefing.py` | what Today says: the actions for each danger level, days since rain, the worst day of the week, the distance to the nearest fire, and the simulation's level |
 | `test_world.py` | worldwide grouping, small fires left out abroad, the industrial rule abroad, satellite orbits (altitude, sun-synchronous reach, period) |
 | `test_day_icons.py` | which weather picture each forecast day gets, and that a trace of rain doesn't count as a rainy day |
 | `test_morning.py` | the advice in the morning message and that each has a text in both languages |
@@ -216,47 +245,45 @@ python -m pytest tests
 
 ## How to Set It Up
 
+You need Python 3.12 or newer. The commands are shown for Windows and for Linux or macOS.
+
 **1. Clone the repository**
 
 ```bash
 git clone https://github.com/ydwagz/Heat-Seeker.git
 ```
 
-**2. Create a virtual environment**
+**2. Create a virtual environment** in the `Heat-Seeker` folder
+
+Windows:
 
 ```bash
 py -m venv env
 ```
 
-**3. Activate the virtual environment**
+Linux or macOS:
 
 ```bash
-env\Scripts\activate
+python3 -m venv env
 ```
 
-**4. Install the required dependencies**
+**3. Install the dependencies**
+
+Windows:
 
 ```bash
-pip install requests python-dotenv flet truststore
+env\Scripts\pip install -r requirements.txt
 ```
 
-**5. Save the installed dependencies (optional)**
+Linux or macOS:
 
 ```bash
-pip freeze > requirements.txt
+env/bin/pip install -r requirements.txt
 ```
 
-**6. Install dependencies from the requirements file (when available)**
+**4. Add your NASA FIRMS key**
 
-```bash
-pip install -r requirements.txt
-```
-
-`os` and `csv` are part of Python's standard library, so they do not need to be installed separately.
-
-**7. Add your NASA FIRMS key**
-
-The Fires Happening screen needs a free NASA FIRMS map key ([request one here](https://firms.modaps.eosdis.nasa.gov/api/map_key/)). Create a file called `.env` in the `Application` folder with:
+The Fires screen needs a free NASA FIRMS map key ([request one here](https://firms.modaps.eosdis.nasa.gov/api/map_key/)). One key allows 5,000 requests every 10 minutes, and the app uses a handful per launch, so one key is plenty. Create a file called `.env` in the `Application` folder with:
 
 ```bash
 FIRMS_KEY=your_key_here
@@ -270,15 +297,41 @@ FIRMS_KEY=your_key_here
 
 ### On the computer
 
+Windows:
+
 ```bash
 cd Application
 ```
 
 ```bash
-python main.py
+..\env\Scripts\python.exe main.py
 ```
 
-The app opens in a phone-sized window. Use the Python from the virtual environment (activate it first, or run `..\env\Scripts\python.exe main.py`); the system Python doesn't have Flet installed.
+Linux or macOS:
+
+```bash
+cd Application
+```
+
+```bash
+../env/bin/python main.py
+```
+
+The app opens in a phone-sized window. Use the Python from the virtual environment; the system Python doesn't have Flet installed.
+
+**VS Code from Flathub (Linux).** The Flatpak version of VS Code runs its terminal in a sealed-off box with its own Python, so `env/bin/python` gives "No such file or directory" there, and the Flet window can't open from inside it. Run the app from your system terminal instead, or make VS Code's terminal open on your system by adding this to its `settings.json`:
+
+```json
+"terminal.integrated.profiles.linux": {
+    "bash (system)": {
+        "path": "/usr/bin/flatpak-spawn",
+        "args": ["--host", "--env=TERM=xterm-256color", "bash"]
+    }
+},
+"terminal.integrated.defaultProfile.linux": "bash (system)"
+```
+
+VS Code's ▶ Run button still runs inside the box, so start the app from the terminal.
 
 ### On a phone, live from the computer
 
@@ -296,13 +349,27 @@ Scan the QR code with the Flet app. Changes to the code reload on the phone as s
 
 ### As an Android app (APK)
 
-Double-click **`scriptsuild_apk.bat`**, or run it from a terminal. It runs `flet build apk`, keeps all the build tools (Flutter, Java, Android SDK, about 8–10 GB) in `E:\FletTools` instead of drive C:, and works behind antivirus HTTPS scanning. The first build downloads those tools and takes 15–30 minutes; later builds take a few minutes.
+The build downloads Flutter, Java and the Android SDK the first time (about 8–10 GB) and takes 15–30 minutes; later builds take a few minutes.
+
+On **Windows**, double-click **`scripts\build_apk.bat`**, or run it from a terminal. It keeps the build tools in `E:\FletTools` instead of drive C: and works behind antivirus HTTPS scanning.
+
+On **Linux or macOS**, Flutter needs `git`. On Ubuntu or Zorin, install it once with `sudo apt install git`, then run:
 
 ```bash
-scriptsuild_apk.bat --arch arm64-v8a
+scripts/build_apk.sh
 ```
 
-builds a smaller APK (about 60 MB) for 64-bit phones, which is nearly every Android phone from the last 6–7 years. The APK is saved in `Application\build\apk\`. Copy it to the phone, open it and allow "Install unknown apps". The app's name, version, icon, splash screen and startup screen are set in `Application\pyproject.toml`.
+Both scripts pass extra options on to `flet build`. For example, `--arch arm64-v8a` builds a smaller APK (about 60 MB) for 64-bit phones, which is nearly every Android phone from the last 6–7 years:
+
+```bash
+scripts/build_apk.sh --arch arm64-v8a
+```
+
+The APK is saved in `Application/build/apk/`. Copy it to the phone, open it and allow "Install unknown apps".
+
+The app's name, version, icon, splash screen and startup screen are set in `Application/pyproject.toml`. Android only installs an update whose `build_number` is higher than the installed one, so raise it by 1 for every APK you hand out. An APK built on a different computer is signed with a different key, and Android refuses to install it over the old app: uninstall the old one first.
+
+The `.env` file with the FIRMS key is packed into the APK so the Fires screen works on the phone. Anyone who unpacks the APK can read the key, so don't publish the APK anywhere public.
 
 ---
 
@@ -321,10 +388,10 @@ FIRES = [
     (42.272, 42.625, 2, 14.0, "Kutaisi", "Imereti"),  # latitude, longitude, hours ago, fire power (MW), place, region
     ...
 ]
-SEEN_BEFORE = [...]  # earlier detections, for testing the "Likely industrial heat" label
+SEEN_BEFORE = [...]  # earlier detections, for testing the factory heat label
 ```
 
-While test mode is on, a **Test data** tag is shown next to the logo, so test values are never mistaken for real ones.
+While test mode is on, a **Test data** tag is shown next to the logo, so test values are never mistaken for real ones. Set `TESTING` back to `False` before building an APK.
 
 ---
 
@@ -332,42 +399,51 @@ While test mode is on, a **Test data** tag is shown next to the logo, so test va
 
 ```
 Heat-Seeker/
-├── scripts/build_apk.bat      Builds the Android APK (tools kept on E:)
-├── docs/screenshots/          Screenshots used in this README
+├── scripts/
+│   ├── build_apk.bat          Builds the Android APK on Windows (tools kept on E:)
+│   └── build_apk.sh           Builds the Android APK on Linux or macOS
+├── docs/
+│   ├── screenshots/           Screenshots used in this README (v1.7/ holds the old ones)
+│   ├── design/prototype/      The clickable HTML prototype of the 2.1 redesign
+│   └── superpowers/plans/     The plan the redesign was built from
 ├── tests/                     Automated checks (python -m pytest tests)
+├── validation/                The industrial heat filter checked against a month of real data
 └── Application/
     ├── main.py                Starts the app (window, theme, first launch)
     ├── app.py                 The app's state: settings, data loading, notifications, navigation
     ├── translations.py        All interface and notification text in English and Georgian
     ├── Testing.py             Test mode values
-    ├── pyproject.toml         Android build settings (name, version, icon, splash)
+    ├── pyproject.toml         Android build settings (name, version, build number, icon, splash)
     ├── .env                   FIRMS_KEY (not committed)
     ├── ui/                    One file per screen, plus the pieces they share
-    │   ├── home.py            Home: weather, danger gauge, fire cases, next 7 days
-    │   ├── fire_risk.py       Fire Risk: big gauge, fire simulation window, heat calculator
-    │   ├── fires.py           Fires: satellite map, world fires, satellites, fire list
-    │   ├── survey.py          The first-launch survey
+    │   ├── today.py           Today: the danger, what you can do, and the cards to each screen
+    │   ├── forecast.py        Forecast: the gauge, the reasons, the 7 days, the heat check
+    │   ├── simulation.py      What a fire would do here: the full-screen forest
+    │   ├── fires.py           Fires: satellite map, world fires, satellites, the list and details
+    │   ├── onboarding.py      The three first-launch steps
     │   ├── sheets.py          Place search and Settings
-    │   ├── navigation.py      Header, glass tab bar, scrolling hints
+    │   ├── navigation.py      Header, tab bar, "More below" hints
     │   ├── views.py           Builds all screens in the chosen language
-    │   ├── loading.py         The loading screen
+    │   ├── loading.py         The loading screen with the danger colours
+    │   ├── home.py            Day names, weather pictures and the rows of the 7-day list
     │   ├── dial.py            The fire danger gauge
-    │   ├── forest.py          The simulation forest grid
+    │   ├── forest.py          The forest grid drawing
     │   ├── pickers.py         Time and temperature-change pickers
-    │   ├── widgets.py         Text styles, cards, pills, buttons
+    │   ├── widgets.py         Text styles, cards, buttons
     │   ├── geo.py             Georgia's outline and the map box size
     │   └── theme.py           Colours, fonts and sizes
     ├── core/                  The science and data, no screen code
     │   ├── heat.py            Heat Index, live weather, forecast and place search (Open-Meteo)
     │   ├── fwi.py             Fire Weather Index and danger classes
     │   ├── fire_sim.py        Forest fire simulation and the 300-forest prediction
+    │   ├── briefing.py        What Today says: actions per level, dry days, worst day, nearest fire
     │   ├── fire_marks.py      Colour and size of the fire dots on the map
-    │   ├── nasa_firms.py      NASA FIRMS fires, Georgia filter, industrial heat check
+    │   ├── nasa_firms.py      NASA FIRMS fires, the border check, saved place names, factory heat
     │   ├── world_fires.py     Large fires around the world, same rules as in Georgia
     │   ├── orbits.py          Where the fire-spotting satellites are now (from TLE orbits)
     │   ├── morning.py         What the morning message says the day is good for
     │   └── alerts.py          Which days get a temperature change warning
-    ├── Data/                  Georgia's border, industrial sites, saved satellite orbits
+    ├── data/                  Georgia's border, industrial sites, saved satellite orbits
     ├── android_res/           Notification pictures (app icon silhouette, weather)
     └── assets/                Icons, images, splash screen and fonts
 ```

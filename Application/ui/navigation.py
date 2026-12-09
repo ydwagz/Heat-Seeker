@@ -1,4 +1,4 @@
-"""Screen frame and navigation: header, glass tab bar, scrolling with 'More below' hints and blurred edges."""
+"""Screen frame and navigation: the green band, the tab bar, and scrolling with a 'More below' hint."""
 
 from __future__ import annotations
 
@@ -11,41 +11,21 @@ import Testing
 from ui.sheets import GEORGIAN_CITIES, location_sheet, settings_sheet
 from ui.theme import (
     BAND,
-    CANVAS,
     CARD,
-    EDGE,
     FAINT,
     FOREST,
+    LINE,
+    MINT,
     MUTED,
     NAV_HEIGHT,
     NAV_SPACE,
     PAGE_PADDING,
     font_for,
 )
-from ui.widgets import display, pill, test_tag, text
+from ui.widgets import display, test_tag, text
 
 if TYPE_CHECKING:  # for type hints only; importing at run time would be circular
     from app import App
-
-
-def edge_blur() -> list[ft.Control]:
-    """Two thin bands that blur and fade the content as it scrolls under the header and above the
-    tab bar. They let touches through to the screen below."""
-    def band(top: bool) -> ft.Control:
-        fade = [CANVAS, ft.Colors.with_opacity(0.0, CANVAS)]
-        return ft.TransparentPointer(
-            ft.Container(
-                height=EDGE,
-                blur=ft.Blur(3, 3),
-                gradient=ft.LinearGradient(
-                    begin=ft.Alignment.TOP_CENTER if top else ft.Alignment.BOTTOM_CENTER,
-                    end=ft.Alignment.BOTTOM_CENTER if top else ft.Alignment.TOP_CENTER,
-                    colors=fade,
-                ),
-            ),
-            left=0, right=0, top=0 if top else None, bottom=None if top else 0,
-        )
-    return [band(True), band(False)]
 
 
 class ScrollHint:
@@ -130,10 +110,12 @@ class ScrollHint:
             self.arrow.offset = ft.Offset(0, 0.25 if down else -0.05)
 
 
-def screen(app: "App", *sections: ft.Control, footer: ft.Control | None = None) -> tuple[ft.Container, ScrollHint]:
+def screen(app: "App", *sections: ft.Control, footer: ft.Control | None = None,
+           tabs: bool = True) -> tuple[ft.Container, ScrollHint]:
     """Pad sections, separate them with space and a hairline, and let the screen scroll on its own.
 
     A footer stays pinned under the scrolling part, 20px above the tab bar, so it is never cut off.
+    `tabs=False` for a screen shown without the tab bar (the simulation).
     """
     controls = []
     for section in sections:
@@ -145,13 +127,15 @@ def screen(app: "App", *sections: ft.Control, footer: ft.Control | None = None) 
                                 avoid_intrusions_left=False, avoid_intrusions_right=False))
     column = ft.Column(controls, scroll=ft.ScrollMode.AUTO, spacing=0, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     hint = ScrollHint(app, column)
+    if not tabs:  # no tab bar under this screen: the pill sits near the bottom edge
+        hint.control.bottom = 16
     scrolling = ft.Container(
         left=0, top=0, right=0, bottom=0,
         content=column,
         padding=ft.Padding.only(left=PAGE_PADDING, right=PAGE_PADDING, top=16,
-                                bottom=NAV_SPACE + 24 if footer is None else 16),
+                                bottom=(NAV_SPACE if tabs else 0) + 24 if footer is None else 16),
     )
-    scrolling = ft.Stack([scrolling, *edge_blur(), hint.control], expand=True)
+    scrolling = ft.Stack([scrolling, hint.control], expand=True)
     if footer is None:
         return ft.Container(scrolling, expand=True), hint
     pinned = ft.Container(footer, padding=ft.Padding.only(left=PAGE_PADDING, right=PAGE_PADDING, top=12, bottom=20))
@@ -228,22 +212,23 @@ class Header:
 
 
 class BottomNav:
-    """A floating liquid-glass capsule: line icon + label per screen. Active: filled white icon on a
-    solid green pill, bold green label."""
+    """The tab bar along the bottom: a white bar with a hairline on top. Each tab has its icon and
+    its name, always shown. The open tab has a filled icon on a soft green pill and a bold label."""
 
     ITEMS = [
-        (ft.CupertinoIcons.HOUSE, ft.CupertinoIcons.HOUSE_FILL, "nav.home"),
-        (ft.CupertinoIcons.FLAME, ft.CupertinoIcons.FLAME_FILL, "nav.fire_spread"),
-        (ft.CupertinoIcons.MAP, ft.CupertinoIcons.MAP_FILL, "nav.fires"),
+        (ft.CupertinoIcons.HOUSE, ft.CupertinoIcons.HOUSE_FILL, "tab.today"),
+        (ft.CupertinoIcons.CALENDAR, ft.CupertinoIcons.CALENDAR_TODAY, "tab.forecast"),
+        (ft.CupertinoIcons.MAP, ft.CupertinoIcons.MAP_FILL, "tab.fires"),
     ]
 
     def __init__(self, app: App):
         self.icons, self.pills, self.labels = [], [], []
         items = []
         for index, (outlined, _, key) in enumerate(self.ITEMS):
-            icon = ft.Icon(outlined, size=22)
-            pill = ft.Container(icon, width=56, height=30, border_radius=15, alignment=ft.Alignment.CENTER)
-            label = text(app.t(key), size=11.5, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
+            icon = ft.Icon(outlined, size=23)
+            pill = ft.Container(icon, width=60, height=32, border_radius=16, alignment=ft.Alignment.CENTER,
+                                animate=ft.Animation(200, ft.AnimationCurve.EASE_OUT))
+            label = text(app.t(key), size=13, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
             self.icons.append(icon)
             self.pills.append(pill)
             self.labels.append(label)
@@ -253,41 +238,27 @@ class BottomNav:
                     ink=True,
                     on_click=lambda e, i=index: app.go_to(i),
                     alignment=ft.Alignment.CENTER,
-                    border_radius=NAV_HEIGHT / 2,
-                    content=ft.Column(
-                        [pill, label],
-                        spacing=3,
-                        tight=True,
-                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
+                    content=ft.Column([pill, label], spacing=3, tight=True,
+                                      horizontal_alignment=ft.CrossAxisAlignment.CENTER),
                 )
             )
-        # Liquid glass: a floating capsule that blurs whatever scrolls behind it, with a frosted
-        # white tint that is brighter at the top (like light catching glass) and a thin bright rim
+        # The white runs on behind the phone's own navigation bar; the tabs sit above it
         self.control = ft.Container(
-            height=NAV_HEIGHT,
-            blur=ft.Blur(18, 18),
-            gradient=ft.LinearGradient(
-                begin=ft.Alignment.TOP_CENTER, end=ft.Alignment.BOTTOM_CENTER,
-                colors=[ft.Colors.with_opacity(0.78, CARD), ft.Colors.with_opacity(0.52, CARD)],
+            bgcolor=CARD,
+            border=ft.Border.only(top=ft.BorderSide(1, LINE)),
+            content=ft.SafeArea(
+                ft.Container(ft.Row(items, spacing=0, vertical_alignment=ft.CrossAxisAlignment.STRETCH),
+                             height=NAV_HEIGHT, padding=ft.Padding.symmetric(horizontal=8)),
+                avoid_intrusions_top=False,
             ),
-            border=ft.Border.all(1.2, ft.Colors.with_opacity(0.85, CARD)),
-            border_radius=NAV_HEIGHT / 2,
-            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-            shadow=[
-                ft.BoxShadow(blur_radius=28, offset=ft.Offset(0, 10), color=ft.Colors.with_opacity(0.16, "#0B2A1E")),
-                ft.BoxShadow(blur_radius=4, offset=ft.Offset(0, 1), color=ft.Colors.with_opacity(0.08, "#000000")),
-            ],
-            padding=ft.Padding.symmetric(horizontal=6),
-            content=ft.Row(items, spacing=0, vertical_alignment=ft.CrossAxisAlignment.STRETCH),
         )
 
     def select(self, index: int):
         for i, (outlined, filled, _) in enumerate(self.ITEMS):
             active = i == index
             self.icons[i].icon = filled if active else outlined
-            self.icons[i].color = CARD if active else FAINT  # white icon on a solid green pill
-            self.pills[i].bgcolor = BAND if active else None
+            self.icons[i].color = BAND if active else FAINT
+            self.pills[i].bgcolor = MINT if active else None
             weight = ft.FontWeight.W_700 if active else ft.FontWeight.W_500
             self.labels[i].weight, self.labels[i].font_family = weight, font_for(weight)
             self.labels[i].color = BAND if active else MUTED

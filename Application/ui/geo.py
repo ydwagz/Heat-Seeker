@@ -6,6 +6,7 @@ import json
 import math
 from datetime import timedelta, timezone
 
+from core.nasa_firms import inside_ring
 from ui.theme import APP_DIR, PAGE_PADDING, WINDOW_WIDTH
 
 
@@ -44,13 +45,4 @@ def fit_map(width: float):
 
 def in_georgia(lat: float, lon: float) -> bool:
     """Point-in-polygon test against Georgia's outline."""
-    ring = GEORGIA["outline"]
-    inside = False
-    j = len(ring) - 1
-    for i in range(len(ring)):
-        xi, yi = ring[i]
-        xj, yj = ring[j]
-        if (yi > lat) != (yj > lat) and lon < (xj - xi) * (lat - yi) / ((yj - yi) or 1e-12) + xi:
-            inside = not inside
-        j = i
-    return inside
+    return inside_ring(lat, lon, GEORGIA["outline"])

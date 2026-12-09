@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import flet as ft
 
-from ui.theme import CARD
+from ui.theme import CARD, DANGER_COLORS
 from ui.widgets import display, image, text
 
 if TYPE_CHECKING:  # for type hints only; importing at run time would be circular
@@ -18,8 +18,9 @@ LOADER_BG = "#1F4D3A"  # lookout green, like the header band and the phone's spl
 
 
 class LoadingScreen:
-    """The one loading screen inside the app: artwork, name, a progress bar that fills as each
-    startup step finishes, and a small grey line saying what is happening. It sits on the same
+    """The one loading screen inside the app: artwork, name, the six colours of the danger scale
+    lighting up one by one as each startup step finishes (leading into the answer on Today), and
+    a small line saying what is happening. It sits on the same
     lookout green as the phone's splash screen and Flet's startup screen (pyproject.toml), which
     show nothing else, so starting up looks like a single screen."""
 
@@ -36,10 +37,16 @@ class LoadingScreen:
             scale=1.0,
             animate_scale=ft.Animation(1100, ft.AnimationCurve.EASE_IN_OUT),
         )
-        self.bar = ft.ProgressBar(
-            value=0.0, width=220, bar_height=6, border_radius=3, color=CARD,
-            bgcolor=ft.Colors.with_opacity(0.22, CARD),
-        )
+        self.value = 0.0
+        # The darkest red would vanish on the green, so the last step is a lighter red here
+        colors = [c for c, _ in DANGER_COLORS.values()][:-1] + ["#E4572E"]
+        self.colors = colors
+        self.segments = [
+            ft.Container(height=8, expand=True, border_radius=4, bgcolor=ft.Colors.with_opacity(0.22, CARD),
+                         animate=ft.Animation(350, ft.AnimationCurve.EASE_OUT))
+            for _ in colors
+        ]
+        self.bar = ft.Container(ft.Row(self.segments, spacing=5), width=228)
         self.step_text = text(t("loading.step.start"), size=13, color=ft.Colors.with_opacity(0.62, CARD), width=300)
         self.control = ft.Container(
             left=0, top=0, right=0, bottom=0,
@@ -73,17 +80,24 @@ class LoadingScreen:
         long, so it never looks stuck) and let the artwork gently breathe."""
         tick = 0
         while not self.done:
-            value = self.bar.value or 0.0
+            value = self.value
             if value < self.target:
                 value += max((self.target - value) * 0.18, 0.004)
             elif value < min(self.target + 0.08, 0.97):
                 value += 0.0015  # waiting on the network: keep moving, but never reach the end
-            self.bar.value = min(value, 1.0)
+            self.value = min(value, 1.0)
+            self.light()
             if tick % 14 == 0:
                 self.art.scale = 1.05 if self.art.scale == 1.0 else 1.0
             tick += 1
             self.app.page.update()
             await asyncio.sleep(0.08)
+
+    def light(self):
+        """Light the segments the progress has reached, in their danger colours."""
+        lit = int(self.value * len(self.segments) + 0.15)
+        for i, segment in enumerate(self.segments):
+            segment.bgcolor = self.colors[i] if i < lit else ft.Colors.with_opacity(0.22, CARD)
 
     async def finish(self):
         self.step(1.0, "loading.step.almost")
@@ -91,11 +105,12 @@ class LoadingScreen:
         if elapsed < self.MIN_SECONDS:
             await asyncio.sleep(self.MIN_SECONDS - elapsed)
         for _ in range(12):  # let the bar reach the end before fading
-            if (self.bar.value or 0) >= 0.99:
+            if self.value >= 0.99:
                 break
             await asyncio.sleep(0.08)
         self.done = True
-        self.bar.value = 1.0
+        self.value = 1.0
+        self.light()
         self.control.opacity = 0
         self.app.page.update()
         await asyncio.sleep(0.5)

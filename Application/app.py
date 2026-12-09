@@ -19,12 +19,16 @@ from core.heat import fetch_current_weather, fetch_fire_weather
 from core.alerts import SHIFT_C, daily_shifts, hourly_series
 from core.morning import MORNING_HOUR, morning_advice
 from core.nasa_firms import (
+    COUNTRY_CODE,
     MIN_DAYS_SEEN,
+    PlaceBook,
+    cell_of,
     days_seen,
     fetch_fires,
     fetch_history,
-    iter_fires_in_georgia,
+    look_up_cells,
     nearby_site,
+    where_is,
 )
 from core.orbits import fetch_tles, saved_tles
 from core.world_fires import WORLD_DAYS, big_world_fires
@@ -40,13 +44,13 @@ from translations import (
 from ui import forest
 from ui.fires import detected_at
 from ui.forest import GRID_SIZE
-from ui.geo import GEORGIA_TZ, fit_map, in_georgia
+from ui.geo import GEORGIA, GEORGIA_TZ, fit_map, in_georgia
 from ui.home import day_icon_name
 from ui.loading import LoadingScreen
 from ui.pickers import clock_text, hour_value, parse_clock, parse_shift
 from ui.sheets import GEORGIAN_CITIES, settings_sheet
-from ui.survey import Survey
-from ui.theme import BAND, CARD, FIRES_HAPPENING, HOME, INK, PAGE_PADDING, WINDOW_WIDTH
+from ui.onboarding import Onboarding
+from ui.theme import BAND, CARD, FIRES, INK, PAGE_PADDING, SIMULATION, TODAY, WINDOW_WIDTH
 from ui.views import Views
 from ui.widgets import text, title, to_unit
 
@@ -92,7 +96,8 @@ class App:
         # Built-in cities are stored by English key so their name can be translated;
         # searched places keep the name they were found under.
         self.place = {"key": name, "name": None, "lat": lat, "lon": lon}
-        self.screen = HOME
+        self.screen = TODAY
+        self.back_to = TODAY  # the tab the simulation screen goes back to
 
         self.weather: dict | None = None
         # Fire Weather Index per day: past days (for the moisture codes) + today + 6 forecast days
@@ -100,11 +105,11 @@ class App:
         self.weather_status = "loading"  # loading | ready | error
         self.prediction: dict | None = None
         self.prediction_status = "waiting"  # waiting | running | ready | error
-        self.selected_case = "natural"
-        self.fire_run: dict | None = None  # last Predict fire result: case, grid, burned, total, wind
+        self.selected_case = "flammable"  # the simulation opens on the dropped cigarette, as on Today
         self.animating = False
         self.fires = {"status": "loading", "total": 0, "groups": {}}
         # fires status: loading | checking | done | nasa_error | lookup_error
+        self.place_book = PlaceBook()  # fire place names looked up before, filled in load_settings
 
         self._predicting = False
         self._queued = False
@@ -148,6 +153,10 @@ class App:
             self.onboarded = True  # nothing could be saved either: don't show the survey every time
             return  # storage unavailable or too slow: keep the defaults
         self.onboarded = onboarded == "yes"
+        try:
+            self.place_book = PlaceBook(await asyncio.wait_for(self.prefs.get("place_names"), 3))
+        except Exception:
+            pass  # no saved names: they are looked up again
         self.morning_at = parse_clock(morning_time, self.morning_at)
         self.alert_shift = parse_shift(alert_shift, self.alert_shift)
         if morning in ("on", "off"):
@@ -166,14 +175,14 @@ class App:
         except Exception:
             pass  # not being able to save a preference shouldn't break the app
 
-    async def run_survey(self):
-        """First launch: the two-step survey, before anything else is shown."""
+    async def run_onboarding(self):
+        """First launch: the three short steps, before anything else is shown."""
         finished = asyncio.Event()
-        survey = Survey(self, finished)
+        onboarding = Onboarding(self, finished)
         # On the page itself, not the overlay: the time picker dialog must open on top of it
         self.page.controls.clear()
-        self.page.add(survey.control)
-        survey.shown = True
+        self.page.add(onboarding.control)
+        onboarding.shown = True
         await finished.wait()
         self.page.controls.clear()
         self.page.update()
@@ -238,11 +247,21 @@ class App:
         self.views.show_screen(self.screen)
         self.views.render_all()
         self.page.update()
+        self.page.run_task(self.views.today.burn_forever)
+        if self.screen == SIMULATION:
+            self.page.run_task(self.views.sim.play)
 
     def go_to(self, index: int):
+        if index == SIMULATION and self.screen != SIMULATION:
+            self.back_to = self.screen
         self.screen = index
         self.views.show_screen(index)
         self.page.update()
+        if index == SIMULATION:
+            self.page.run_task(self.views.sim.play)
+
+    def close_simulation(self):
+        self.go_to(self.back_to)
 
     # --- Settings -----------------------------------------------------------
     def set_language(self, lang: str):
@@ -259,15 +278,14 @@ class App:
         self.unit = unit
         self.page.run_task(self.save_setting, "unit", unit)
         self.page.run_task(self.schedule_notifications)
-        self.views.weather.render()
-        self.views.prediction.render()
+        self.views.render_all()
         self.page.update()
 
     # --- Location -------------------------------------------------------------
     def pick_place(self, key: str | None, name: str | None, lat: float, lon: float):
         self.place = {"key": key, "name": name, "lat": lat, "lon": lon}
-        self.fire_run = None
-        self.go_to(HOME)
+        self.go_to(TODAY)
+        self.views.today.render_fires()  # distances to the fires are from the new place
         self.page.run_task(self.refresh_weather)
 
     # --- Data -------------------------------------------------------------------
@@ -295,15 +313,13 @@ class App:
             self._hide_loader()
             return
         self.weather, self.weather_status = w, "ready"
-        self.views.weather.render()
+        self.views.render_danger()
         self.loading_step(0.65, "loading.step.weather")
         self.page.update()
         if isinstance(series, Exception):  # live weather is shown, only the fire danger is missing
             self.fire_days, self.prediction = None, None
             self.prediction_status = "error"
-            self.views.prediction.render()
-            self.views.sign.render()
-            self.views.shortcuts.render()
+            self.views.render_danger()
             self.page.update()
             self._hide_loader()
             return
@@ -326,7 +342,8 @@ class App:
         if self.loader:
             loader, self.loader = self.loader, None
             self.page.run_task(loader.finish)
-            self.peek(self.screen, delay=0.9)  # once the loading screen has faded
+            self.page.run_task(self.views.today.reveal)  # the cards rise in as the loading screen fades
+            self.peek(self.screen, delay=1.4)
 
     def peek(self, index: int, delay: float = 0.0):
         """The first time each screen is shown (per start), nudge it to show there is more below."""
@@ -369,9 +386,7 @@ class App:
             return
         self._predicting = True
         self.prediction_status = "running"
-        self.views.prediction.render()
-        self.views.sign.render()
-        self.views.shortcuts.render()
+        self.views.render_danger()
         self.page.update()
         w = self.weather
         week = [d for d in self.fire_days if d["forecast"]]  # today first
@@ -386,9 +401,7 @@ class App:
         self.prediction_status = "ready"
         self._predicting = False
         self.page.run_task(self.schedule_notifications)  # new forecast: new messages and alerts
-        self.views.prediction.render()
-        self.views.sign.render()
-        self.views.shortcuts.render()
+        self.views.render_danger()
         self.page.update()
         if self._queued:
             self._queued = False
@@ -628,7 +641,7 @@ class App:
         """While Fires is open, move the satellites along every few seconds."""
         while True:
             await asyncio.sleep(8)
-            if not self.views or self.screen != FIRES_HAPPENING:
+            if not self.views or self.screen != FIRES:
                 continue
             self.views.fires.fire_map.render_satellites()
             try:
@@ -651,33 +664,78 @@ class App:
         self._render_fires()
         # One fire usually shows up as several detections a few hundred metres apart:
         # group them by ~1 km cell, keep the newest, and count the rest.
-        groups = self.fires["groups"]
+        cells: dict[tuple[float, float], list[dict]] = {}
+        for fire in detections:
+            cells.setdefault(cell_of(fire), []).append(fire)
         history: dict[str, list[dict]] = {}  # earlier detections around each industrial site
-        # Test fires already carry an address, so they skip the OpenStreetMap look-up
-        located = iter(detections) if Testing.TESTING else iter_fires_in_georgia(detections, self.lang)
+        book, lang = self.place_book, self.lang
+        unnamed = set()  # shown already, its place name still coming
+        to_ask = []  # (cell, lat, lon): OpenStreetMap still has to name it, or say if it's in Georgia
+        for cell, fires in cells.items():
+            first = fires[0]
+            # Test fires carry their address; real ones may have been named on an earlier launch
+            known = first["address"] if "address" in first else book.get(cell, lang)
+            place = where_is(float(first["latitude"]), float(first["longitude"]), GEORGIA["outline"])
+            if place == "outside":
+                continue  # clearly in a neighbouring country: no need to ask
+            if known is not None:
+                if known.get("country_code") == COUNTRY_CODE:
+                    await self._add_fires(cell, fires, known, detections, history)
+            elif place == "inside":
+                await self._add_fires(cell, fires, None, detections, history)  # on the map now, named later
+                unnamed.add(cell)
+                to_ask.append((cell, first["latitude"], first["longitude"]))
+            else:
+                to_ask.append((cell, first["latitude"], first["longitude"]))  # border zone: shown once confirmed
+        self._render_fires()
+
+        groups = self.fires["groups"]
+        located = look_up_cells(to_ask, lang, book)
         while True:
             try:
-                fire = await asyncio.to_thread(next, located, None)
+                answer = await asyncio.to_thread(next, located, None)
             except Exception:
+                for cell in unnamed:  # no name after all: shown as "Georgia"
+                    for fire in cells[cell]:
+                        fire["address"] = {}
                 self.fires["status"] = "lookup_error"
                 self._render_fires()
+                await self._save_place_names()
                 return
-            if fire is None:
+            if answer is None:
                 break
-            cell = (round(float(fire["latitude"]), 2), round(float(fire["longitude"]), 2))
-            group = groups.get(cell)
-            if group is None:
-                industrial = await self._industrial_heat(fire, detections, history)
-                groups[cell] = {"fire": fire, "count": 1, "industrial": industrial, "frp_max": float(fire["frp"])}
-            else:
-                group["count"] += 1
-                group["frp_max"] = max(group.get("frp_max", 0.0), float(fire["frp"]))
-                if detected_at(fire) > detected_at(group["fire"]):
-                    group["fire"] = fire
+            cell, address = answer
+            in_georgia_now = address.get("country_code") == COUNTRY_CODE
+            if cell in unnamed:
+                unnamed.discard(cell)
+                if in_georgia_now or "country_code" not in address:
+                    for fire in cells[cell]:
+                        fire["address"] = address
+                else:
+                    groups.pop(cell, None)  # the outline was wrong about this one
+            elif in_georgia_now:
+                await self._add_fires(cell, cells[cell], address, detections, history)
             self._render_fires()
         self.fires["status"] = "done"
         self.fires["checked"] = datetime.now(GEORGIA_TZ)
         self._render_fires()
+        await self._save_place_names()
+
+    async def _add_fires(self, cell, fires: list[dict], address: dict | None, detections: list[dict],
+                         history: dict):
+        """Put one cell's detections on the map and in the list as one fire. `address` None: the
+        place name is still being looked up."""
+        for fire in fires:
+            fire["address"] = address
+        newest = max(fires, key=detected_at)
+        industrial = await self._industrial_heat(newest, detections, history)
+        self.fires["groups"][cell] = {"fire": newest, "count": len(fires), "industrial": industrial,
+                                      "frp_max": max(float(fire["frp"]) for fire in fires)}
+
+    async def _save_place_names(self):
+        if self.place_book.changed:
+            await self.save_setting("place_names", self.place_book.dumps())
+            self.place_book.changed = False
 
     async def _industrial_heat(self, fire: dict, detections: list[dict], history: dict) -> dict | None:
         """{"site", "days"} when a hot spot sits at a factory and keeps coming back, else None."""
@@ -698,28 +756,35 @@ class App:
 
     def _render_fires(self):
         self.views.fires.render()
-        self.views.shortcuts.render()
+        self.views.today.render_fires()
         self.page.update()
 
 
     async def pulse_forever(self):
-        """A thin ring in each dot's colour grows out of it and fades, every couple of seconds,
-        while Fires is open. Small and slow on purpose: it shows the fires are live, it doesn't
-        make a field fire look like a disaster."""
+        """A thin ring in each dot's colour grows out of it and fades, every couple of seconds, on
+        the map of whichever screen is open (Fires, or the small map on Today). Small and slow on
+        purpose: it shows the fires are live, it doesn't make a field fire look like a disaster.
+        On Today the "Live" dot breathes in the same rhythm."""
         grow = ft.Animation(duration=1600, curve=ft.AnimationCurve.EASE_OUT)
         reset = ft.Animation(duration=0)
         while True:
-            rings = self.views.fires.fire_map.rings if self.views else []
-            if self.screen != FIRES_HAPPENING or not rings:
+            views = self.views
+            if views is None or self.screen not in (TODAY, FIRES):
                 await asyncio.sleep(0.5)
                 continue
+            rings = views.fires.fire_map.rings if self.screen == FIRES else views.today.mini_map.rings
+            dot = views.today.live_dot if self.screen == TODAY else None
             for ring in rings:
                 ring.animate_scale = ring.animate_opacity = reset
                 ring.scale, ring.opacity = 1.0, 0.7
+            if dot is not None:
+                dot.opacity = 1.0
             self.page.update()
             await asyncio.sleep(0.05)
             for ring in rings:
                 ring.animate_scale = ring.animate_opacity = grow
                 ring.scale, ring.opacity = 2.2, 0.0
+            if dot is not None:
+                dot.opacity = 0.25
             self.page.update()
             await asyncio.sleep(2.2)

@@ -14,12 +14,13 @@ from core.fire_marks import COLORS as FIRE_COLORS
 from core.fire_marks import fire_mark
 from core.nasa_firms import DAYS as FIRE_DAYS
 from core.nasa_firms import look_up_address, place_name
+from core.briefing import distance_km
 from core.orbits import position, track
 import Testing
 from ui import geo
 from ui.geo import GEORGIA_TZ, MAP_BG
-from ui.theme import CANVAS, CARD, FAINT, FLAME, FLAME_TINT, FONT, FOREST, INK, MUTED, PANEL, font_for
-from ui.widgets import card, display, icon_badge, text, title
+from ui.theme import CARD, DANGER_COLORS, FAINT, FONT, INK, LINE, MUTED, PANEL, font_for
+from ui.widgets import card, display, icon_badge, primary_button, text, title
 
 if TYPE_CHECKING:  # for type hints only; importing at run time would be circular
     from app import App
@@ -47,62 +48,104 @@ def detected_at(fire: dict) -> datetime:
     return utc.astimezone(GEORGIA_TZ)
 
 
-def place_card(app: App, fire: dict, icon: ft.Control, tint: str, tag: str | None, details: list[str],
-               link_color: str) -> ft.Control:
-    """A short card: icon, place and time (and a small tag for industrial heat). Tapping it opens
-    the details: what the satellite measured and a link to the spot on Google Maps."""
-    t = app.t
-    lat, lon = fire["latitude"], fire["longitude"]
-    place = place_name(fire["address"])
-    when = app.when(detected_at(fire))
-    left = lambda value, **kw: text(value, text_align=ft.TextAlign.LEFT, **kw)  # noqa: E731
+SIZE_TEXT = {"small": "#A87C00", "medium": "#D9630B", "large": "#C62828"}  # size words, dark enough to read
+FACTORY = "#475569"
 
-    def open_details(e):
-        app.page.show_dialog(ft.AlertDialog(
-            bgcolor=CANVAS,
-            shape=ft.RoundedRectangleBorder(radius=18),
-            title=display(place, size=26, text_align=ft.TextAlign.LEFT),
-            content=ft.Container(
-                ft.Column([left(when, size=15, color=MUTED)] + [left(line, size=15) for line in details],
-                          spacing=8, tight=True),
-                width=320,
+
+def left(value: str = "", **kwargs) -> ft.Text:
+    return text(value, text_align=ft.TextAlign.LEFT, **kwargs)
+
+
+def fire_place(app: App, fire: dict) -> str:
+    """The fire's place name, or a short note while it is still being looked up."""
+    address = fire.get("address")
+    return app.t("fires.naming") if address is None else place_name(address)
+
+
+def fire_sheet(app: App, group: dict) -> ft.BottomSheet:
+    """Details of one fire (or factory heat): when, how big, how far, and a link to the map."""
+    t, fire = app.t, group["fire"]
+    lat, lon = float(fire["latitude"]), float(fire["longitude"])
+    place = fire_place(app, fire)
+    km = distance_km(app.place["lat"], app.place["lon"], lat, lon)
+
+    def row(label: str, value: str, color: str = INK) -> ft.Control:
+        return ft.Container(
+            ft.Row([ft.Container(left(label, size=15, color=MUTED), expand=True),
+                    text(value, size=15, color=color, weight=ft.FontWeight.W_600, text_align=ft.TextAlign.RIGHT)],
+                   spacing=12),
+            padding=ft.Padding.symmetric(vertical=10), border=ft.Border.only(bottom=ft.BorderSide(1, LINE)),
+        )
+
+    seen = row(t("fire.seen"), app.when(detected_at(fire)))
+    distance = row(t("fire.from", city=app.city_name()), t("fire.km", km=f"{km:.0f}"))
+    if group.get("industrial"):
+        info = group["industrial"]
+        site = info["site"]["ka" if app.lang == "ka" else "en"]
+        body = [
+            ft.Container(
+                ft.Column([left(t("fire.factory_title"), size=15.5, weight=ft.FontWeight.W_700),
+                           left(t("fire.factory_text", site=site, days=info["days"]), size=14, color=MUTED)],
+                          spacing=4),
+                bgcolor=PANEL, border_radius=12, padding=14,
             ),
-            actions=[
-                ft.TextButton(t("fires.open_map"), url=f"https://www.google.com/maps?q={lat},{lon}",
-                              style=ft.ButtonStyle(color=link_color)),
-                ft.TextButton(t("predict.close"), on_click=lambda e: app.page.pop_dialog(),
-                              style=ft.ButtonStyle(color=MUTED)),
-            ],
-        ))
-
-    lines = [left(place, size=16, weight=ft.FontWeight.W_600), left(when, size=14, color=MUTED)]
-    if tag:
-        lines.insert(0, ft.Row([ft.Container(
-            text(tag, size=11, color=MUTED, weight=ft.FontWeight.W_600),
-            bgcolor=PANEL, border_radius=999, padding=ft.Padding.symmetric(horizontal=8, vertical=1),
-        )], spacing=0))
-    return card(
-        ft.Row(
-            [
-                icon_badge(icon, tint),
-                ft.Column(lines, spacing=2, expand=True),
-                ft.Icon(ft.CupertinoIcons.CHEVRON_RIGHT, color=FAINT, size=16),
-            ],
-            spacing=14,
+            seen, distance,
+        ]
+    else:
+        mark = fire_mark_of(group)
+        size = t(f"fires.level.{mark['level']}")
+        count = group.get("count", 1)
+        size_line = t("fire.size_once", size=size) if count == 1 else t("fire.size_many", size=size, count=count)
+        power = group.get("frp_max", float(fire["frp"]))
+        body = [seen, row(t("fire.size"), size_line, SIZE_TEXT[mark["level"]]), distance,
+                row(t("fire.power"), t("fire.mw", power=f"{power:.1f}"), FAINT)]
+    open_map = primary_button(t("fires.open_map"), None, icon=ft.CupertinoIcons.MAP)
+    open_map.url = f"https://www.google.com/maps?q={lat},{lon}"
+    address = fire.get("address") or {}
+    region = address.get("state") or address.get("region") or ""
+    if region and region in place:  # the place name already ends with its region
+        region = ""
+    heading = ft.Row(
+        [ft.Column([display(place, size=26 if app.lang == "en" else 22, text_align=ft.TextAlign.LEFT),
+                    left(region, size=14, color=MUTED, visible=bool(region))], spacing=0, expand=True),
+         ft.IconButton(ft.CupertinoIcons.XMARK, icon_color=INK, tooltip=t("close"),
+                       on_click=lambda e: app.page.pop_dialog())],
+        vertical_alignment=ft.CrossAxisAlignment.START,
+    )
+    return ft.BottomSheet(
+        bgcolor="#F4F7F3", show_drag_handle=True, scrollable=True,
+        content=ft.Container(
+            ft.Column([heading, ft.Column(body, spacing=0), ft.Container(height=8), open_map],
+                      spacing=8, tight=True, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+            padding=ft.Padding.only(left=20, right=12, bottom=28),
         ),
-        on_click=open_details,
-        ink=True,
-        padding=ft.Padding.only(left=14, right=12, top=12, bottom=12),
     )
 
 
-def fire_card(app: App, fire: dict, detections: int, color: str = FLAME) -> ft.Control:
-    t = app.t
-    details = [t("fires.power", power=f"{float(fire['frp']):.1f}")]
-    if detections > 1:
-        details.append(t("fires.seen_times", count=detections))
-    return place_card(
-        app, fire, ft.Icon(ft.CupertinoIcons.FLAME_FILL, color=color, size=21), FLAME_TINT, None, details, FLAME,
+def fire_row(app: App, group: dict) -> ft.Control:
+    """One line of the list: the place, when it was seen and how big it is. Tap for details."""
+    t, fire = app.t, group["fire"]
+    when = app.when(detected_at(fire))
+    if group.get("industrial"):
+        icon = ft.Icon(ft.Icons.FACTORY_OUTLINED, color=FACTORY, size=21)
+        badge, line = icon_badge(icon, "#E2E8F0"), f"{t('fires.factory_row')} · {when}"
+    else:
+        mark = fire_mark_of(group)
+        icon = ft.Icon(ft.CupertinoIcons.FLAME_FILL, color=mark["color"], size=21)
+        badge = icon_badge(icon, ft.Colors.with_opacity(0.16, mark["color"]))
+        size = t(f"fires.level.{mark['level']}")
+        line = f"{when} · {size}"
+    return card(
+        ft.Row(
+            [badge,
+             ft.Column([left(fire_place(app, fire), size=16, weight=ft.FontWeight.W_600),
+                        left(line, size=14, color=MUTED)], spacing=2, expand=True),
+             ft.Icon(ft.CupertinoIcons.CHEVRON_RIGHT, color=FAINT, size=16)],
+            spacing=14,
+        ),
+        on_click=lambda e: app.page.show_dialog(fire_sheet(app, group)),
+        ink=True,
+        padding=ft.Padding.only(left=14, right=12, top=12, bottom=12),
     )
 
 
@@ -122,15 +165,6 @@ def map_legend(app: App) -> ft.Control:
         run_spacing=4,
         wrap=True,
         alignment=ft.MainAxisAlignment.CENTER,
-    )
-
-
-def industrial_card(app: App, group: dict) -> ft.Control:
-    t, fire, info = app.t, group["fire"], group["industrial"]
-    site = info["site"]["ka" if app.lang == "ka" else "en"]
-    return place_card(
-        app, fire, ft.Icon(ft.Icons.FACTORY_OUTLINED, color=MUTED, size=21), PANEL, t("fires.industrial_label"),
-        [t("fires.industrial_detail", site=site, days=info["days"])], MUTED,
     )
 
 
@@ -189,7 +223,7 @@ class FireMap:
     def __init__(self, app: App):
         self.app = app
         t = app.t
-        self.height = geo.MAP_HEIGHT + 64
+        self.height = geo.MAP_HEIGHT + 110  # taller than Georgia alone, so the world fits when zoomed out
         self.zoom = GEORGIA_ZOOM
         self.rings: list[ft.Container] = []  # Georgian dots, pulsed by App.pulse_forever
         self.targets: list[tuple[float, float, dict, bool]] = []  # (lat, lon, group, georgian) for taps
@@ -240,8 +274,9 @@ class FireMap:
             spacing=8, tight=True, right=10, top=10,
         )
         self.caption = text("", size=11.5, color=CARD, text_align=ft.TextAlign.LEFT)
+        # Stops before the zoom buttons, so a long label (Georgian) wraps instead of running under them
         caption = ft.Container(
-            self.caption, left=10, top=10, bgcolor=ft.Colors.with_opacity(0.45, "#000000"),
+            self.caption, left=10, right=62, top=10, bgcolor=ft.Colors.with_opacity(0.45, "#000000"),
             border_radius=8, padding=ft.Padding.symmetric(horizontal=8, vertical=4),
         )
         self.tip = ft.Container(visible=False, left=10, right=62, bottom=26)
@@ -379,7 +414,7 @@ class FireMap:
             mark = fire_mark_of(group)
             heading, color = t(f"fires.level.{mark['level']}"), mark["color"]
         if georgian:
-            place = place_name(fire["address"])
+            place = fire_place(app, fire)
         elif Testing.TESTING:
             place = f"{float(fire['latitude']):.1f}°, {float(fire['longitude']):.1f}°"
         else:
@@ -429,46 +464,41 @@ class FireMap:
 
 
 class FiresView:
-    """Map + list of fires in Georgia, drawn from `app.fires`."""
+    """The Fires tab: one line that answers "are there fires?", the satellite map, then the list."""
 
     def __init__(self, app: App):
         self.app = app
         t = app.t
         self.fire_map = FireMap(app)  # satellite map: Georgia first, the whole world when zoomed out
-        self.world_note = text("", size=12.5, color=FAINT, visible=False)
-        self.status = text("", size=15)  # while loading or when something went wrong
-        self.count = display("", size=64, style=ft.TextStyle(height=1.0))
-        self.count_label = text("", size=17, weight=ft.FontWeight.W_600)
-        self.updated = text("", size=11.5, color=FAINT)  # source and time, small and secondary
-        self.note = text("", size=12.5, color=FAINT, visible=False)
-        self.list = ft.Column(spacing=10)
-        self.status_card = card(
-            ft.Column(
-                [self.count, self.count_label, self.status, self.note, self.world_note],
-                spacing=4,
-                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
-            padding=ft.Padding.symmetric(horizontal=20, vertical=18),
+        self.summary = display("", size=26 if app.lang == "en" else 20, weight=ft.FontWeight.W_600,
+                               text_align=ft.TextAlign.LEFT)
+        self.world_line = text("", size=13, color=MUTED, text_align=ft.TextAlign.LEFT)
+        self.updated = text("", size=12, color=FAINT, text_align=ft.TextAlign.LEFT)
+        self.status = text("", size=14.5, color=MUTED, text_align=ft.TextAlign.LEFT)
+        self.list = ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+        self.empty = card(
+            ft.Column([text(t("fires.empty_title"), size=16, weight=ft.FontWeight.W_700, text_align=ft.TextAlign.LEFT),
+                       text(t("fires.empty"), size=14, color=MUTED, text_align=ft.TextAlign.LEFT)], spacing=4),
+            bgcolor="#F0FAF4", visible=False,
         )
         self.refresh = ft.IconButton(
             ft.CupertinoIcons.ARROW_CLOCKWISE, icon_color=MUTED, icon_size=20, tooltip=t("fires.check_again"),
             on_click=lambda e: app.page.run_task(app.load_fires),
         )
+        page_title = title(t("fires.title"), app.lang)
+        page_title.text_align = ft.TextAlign.LEFT
         self.control = ft.Column(
             [
-                ft.Row(
-                    [ft.Container(width=40), ft.Container(title(t("fires.title"), app.lang), expand=True), self.refresh],
-                    spacing=0,
+                ft.Row([ft.Container(page_title, expand=True), self.refresh]),
+                ft.Column([self.summary, self.world_line, self.status], spacing=2),
+                card(
+                    ft.Column([self.fire_map.control,
+                               ft.Container(map_legend(app), padding=ft.Padding.symmetric(horizontal=10, vertical=10))],
+                              spacing=0, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+                    padding=0, bgcolor=MAP_BG, clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
                 ),
                 self.updated,
-                ft.Container(height=4),
-                card(
-                    ft.Column([self.fire_map.control, ft.Container(map_legend(app), padding=ft.Padding.only(top=10))],
-                              spacing=0, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
-                    padding=ft.Padding.only(bottom=12), bgcolor=MAP_BG,
-                    alignment=ft.Alignment.CENTER, clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-                ),
-                self.status_card,
+                self.empty,
                 self.list,
             ],
             spacing=12,
@@ -477,40 +507,33 @@ class FiresView:
 
     def render(self):
         app, t, fires = self.app, self.app.t, self.app.fires
-        fire_groups, heat_groups = real_fires(fires["groups"]), industrial_spots(fires["groups"])
-        groups = fire_groups  # the counts and messages below are about real fires
+        groups = real_fires(fires["groups"])
         status = fires["status"]
         self.refresh.disabled = status in ("loading", "checking")
-
         self.fire_map.render()
         newest = lambda gs: sorted(gs, key=lambda g: detected_at(g["fire"]), reverse=True)  # noqa: E731
-        self.list.controls = [fire_card(app, g["fire"], g["count"], fire_mark_of(g)["color"]) for g in newest(fire_groups)] + [
-            industrial_card(app, g) for g in newest(heat_groups)
-        ]
+        self.list.controls = [fire_row(app, g) for g in newest(groups) + newest(industrial_spots(fires["groups"]))]
 
         checked = fires.get("checked")
         self.updated.value = t("fires.source", days=FIRE_DAYS) + (f" · {checked:%H:%M}" if checked else "")
-        self.note.visible = bool(heat_groups) and status not in ("loading", "nasa_error")
-        self.note.value = t("fires.industrial_short", count=len(heat_groups))
-        world_fires = [g for g in app.world["groups"] if not g["industrial"]]
-        self.world_note.visible = app.world["status"] == "done"
-        self.world_note.value = t("fires.world", count=len(world_fires))
+        world = [g for g in app.world["groups"] if not g["industrial"]]
+        self.world_line.visible = app.world["status"] == "done"
+        self.world_line.value = t("fires.world_line", count=f"{len(world):,}")
 
-        # The answer is a big number: red when there are fires, green when there are none
-        counted = status in ("done", "checking", "lookup_error") and (groups or status == "done")
-        self.count.visible = self.count_label.visible = bool(counted)
-        self.status.visible = not counted or status != "done"
-        self.count.value = str(len(groups))
-        self.count.color = FLAME if groups else FOREST
-        self.count_label.value = t("fires.active_one" if len(groups) == 1 else "fires.active_many")
-        self.status_card.bgcolor = "#FEF2F2" if groups else ("#F0FAF4" if status == "done" else CARD)
-        if status == "loading":
-            self.status.value = t("fires.getting")
-        elif status == "nasa_error":
-            self.status.value = t("fires.nasa_error")
-        elif status == "lookup_error":
-            self.status.value = t("fires.lookup_error")
-        elif status == "checking":
-            self.status.value = t("fires.so_far", count=len(groups)) if groups else t("fires.checking", count=fires["total"])
+        # The answer in one line: red when there are fires, green when there are none
+        known = status == "done" or groups
+        self.summary.visible = bool(known)
+        if groups:
+            key = "fires.summary_one" if len(groups) == 1 else "fires.summary_many"
+            self.summary.value, self.summary.color = t(key, count=len(groups), days=FIRE_DAYS), DANGER_COLORS["Very high"][0]
         else:
-            self.status.value = ""
+            self.summary.value, self.summary.color = t("fires.summary_none", days=FIRE_DAYS), DANGER_COLORS["Very low"][0]
+        self.empty.visible = status == "done" and not self.list.controls
+        messages = {
+            "loading": t("fires.getting"),
+            "nasa_error": t("fires.nasa_error"),
+            "lookup_error": t("fires.lookup_error"),
+            "checking": t("fires.checking", count=fires["total"]),
+        }
+        self.status.value = messages.get(status, "")
+        self.status.visible = bool(self.status.value)

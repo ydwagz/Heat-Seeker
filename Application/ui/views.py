@@ -6,61 +6,41 @@ from typing import TYPE_CHECKING
 
 import flet as ft
 
-from ui.fire_risk import PredictionView, heat_calculator
 from ui.fires import FiresView
-from ui.home import DangerSign, Shortcuts, WeatherPanel
+from ui.forecast import ForecastView
 from ui.navigation import BottomNav, Header, screen
-from ui.theme import NAV_GAP
-from ui.widgets import card
+from ui.simulation import SimulationView
+from ui.theme import SIMULATION
+from ui.today import TodayView
 
 if TYPE_CHECKING:  # for type hints only; importing at run time would be circular
     from app import App
 
 
 class Views:
-    """Every screen, built in the app's current language."""
+    """The three tabs (Today, Forecast, Fires) and the full-screen simulation, built in the app's
+    current language."""
 
     def __init__(self, app: App):
         self.app = app
         self.header = Header(app)
-        self.sign = DangerSign(app)
-        self.weather = WeatherPanel(app, self.sign)
-        self.shortcuts = Shortcuts(app)
-        self.prediction = PredictionView(app)
+        self.today = TodayView(app)
+        self.forecast = ForecastView(app)
         self.fires = FiresView(app)
+        self.sim = SimulationView(app)
         self.nav = BottomNav(app)
 
-        # One card for today: temperature, fire danger, picture, conditions and the fire cases
-        today = card(
-            ft.Column(
-                [self.weather.content, self.prediction.scenarios],
-                spacing=14,
-                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-            ),
-            padding=ft.Padding.only(left=16, right=12, top=14, bottom=16),
-        )
-        home = ft.Column(
-            [today, self.prediction.week_block, self.shortcuts.control],
-            spacing=16,
-            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-        )
         built = [
-            screen(app, home),
-            screen(app, self.prediction.control, heat_calculator(app)),
+            screen(app, self.today.control),
+            screen(app, self.forecast.control),
             screen(app, self.fires.control),
+            screen(app, self.sim.body, tabs=False),
         ]
         self.screens = [view for view, _ in built]
+        # The simulation has its own green bar with a back arrow, instead of the band and the tabs
+        self.screens[SIMULATION] = ft.Column([self.sim.header, self.screens[SIMULATION]], spacing=0, expand=True)
         self.hints = [hint for _, hint in built]  # "More below" for each screen
-        # On phones, keep the header below the status bar (clock, battery, notifications) and the
-        # tab bar above the gesture/navigation bar. Their backgrounds still run behind those bars,
-        # so there's no stray strip of another colour. On the PC the insets are zero.
-        tabs = ft.Container(
-            ft.SafeArea(
-                ft.Container(self.nav.control, padding=ft.Padding.only(left=14, right=14, bottom=NAV_GAP)),
-                avoid_intrusions_top=False,
-            ),
-            left=0, right=0, bottom=0,
-        )
+        self.tabs = ft.Container(self.nav.control, left=0, right=0, bottom=0)
         # Switching tabs cross-fades the screens, a quick and quiet movement
         self.switcher = ft.AnimatedSwitcher(
             self.screens[0],
@@ -71,22 +51,30 @@ class Views:
             switch_out_curve=ft.AnimationCurve.EASE_IN,
             expand=True,
         )
-        # The screens run to the bottom edge and scroll behind the glass tab bar
         self.root = ft.Stack(
-            [ft.Column([self.header.control, self.switcher], expand=True, spacing=0), tabs],
+            [ft.Column([self.header.control, self.switcher], expand=True, spacing=0), self.tabs],
             expand=True,
         )
 
     def show_screen(self, index: int):
-        self.nav.select(index)
+        full = index == SIMULATION
+        self.header.control.visible = self.tabs.visible = not full
+        if not full:
+            self.nav.select(index)
         self.switcher.content = self.screens[index]
         if self.app.loader is None:  # while loading, App._hide_loader starts the first peek
             self.app.peek(index)
 
+    def render_danger(self):
+        """Everything that follows the fire danger and the weather."""
+        self.today.render_verdict()
+        self.today.render_weather()
+        self.forecast.render()
+        self.sim.render()
+
     def render_all(self):
         self.header.render()
-        self.sign.render()
-        self.weather.render()
-        self.shortcuts.render()
-        self.prediction.render()
+        self.today.render()
+        self.forecast.render()
         self.fires.render()
+        self.sim.render()

@@ -51,17 +51,95 @@ def look_up_address(lat: str, lon: str, lang: str = "en") -> dict:
     return response.json().get("address", {})
 
 
-def iter_fires_in_georgia(fires: list[dict], lang: str = "en"):
-    """Yield each fire located in Georgia, with its address, as soon as it's confirmed."""
-    addresses = {}
-    for fire in fires:
-        cell = (round(float(fire["latitude"]), 2), round(float(fire["longitude"]), 2))
-        if cell not in addresses:
-            addresses[cell] = look_up_address(fire["latitude"], fire["longitude"], lang)
+# --- Which fires are in Georgia, and their place names ---------------------------
+# FIRMS answers for a rectangle around Georgia, so it also returns fires in Armenia,
+# Azerbaijan, Turkey and Russia. The outline settles most of them without the internet;
+# OpenStreetMap (one request per second) is asked only for the names and the border zone.
+
+BORDER_MARGIN_KM = 8.0  # the outline is simplified: nearer the border than this, OpenStreetMap decides
+ADDRESS_FIELDS = ("village", "town", "city", "hamlet", "municipality", "county", "state", "region",
+                  "country", "country_code")  # what place_name and the fire details use
+MAX_SAVED_PLACES = 600  # oldest names are forgotten first
+
+
+def cell_of(fire: dict) -> tuple[float, float]:
+    """The ~1 km cell a detection falls in: detections of one fire share it, and so does its name."""
+    return round(float(fire["latitude"]), 2), round(float(fire["longitude"]), 2)
+
+
+def inside_ring(lat: float, lon: float, ring: list) -> bool:
+    """Point-in-polygon test against a ring of [lon, lat] points."""
+    inside = False
+    j = len(ring) - 1
+    for i in range(len(ring)):
+        xi, yi = ring[i]
+        xj, yj = ring[j]
+        if (yi > lat) != (yj > lat) and lon < (xj - xi) * (lat - yi) / ((yj - yi) or 1e-12) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def km_to_ring(lat: float, lon: float, ring: list) -> float:
+    """Distance in km from a point to the nearest edge of a ring of [lon, lat] points."""
+    kx, ky = 111.32 * math.cos(math.radians(lat)), 110.57  # km per degree here
+    px, py = lon * kx, lat * ky
+    best = math.inf
+    for (x1, y1), (x2, y2) in zip(ring, ring[1:] + ring[:1]):
+        ax, ay, bx, by = x1 * kx, y1 * ky, x2 * kx, y2 * ky
+        dx, dy = bx - ax, by - ay
+        length = dx * dx + dy * dy
+        t = 0.0 if length == 0 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / length))
+        best = min(best, math.hypot(px - (ax + t * dx), py - (ay + t * dy)))
+    return best
+
+
+def where_is(lat: float, lon: float, ring: list, margin_km: float = BORDER_MARGIN_KM) -> str:
+    """"inside" or "outside" Georgia when the outline is sure, "border" when OpenStreetMap must say."""
+    if km_to_ring(lat, lon, ring) < margin_km:
+        return "border"
+    return "inside" if inside_ring(lat, lon, ring) else "outside"
+
+
+class PlaceBook:
+    """Addresses already looked up, saved between launches as one JSON string, so a fire that was
+    named yesterday is named at once today."""
+
+    def __init__(self, saved: str | None = None):
+        try:
+            places = json.loads(saved) if saved else {}
+        except ValueError:
+            places = {}
+        self.places: dict[str, dict] = places if isinstance(places, dict) else {}
+        self.changed = False
+
+    @staticmethod
+    def key(cell: tuple[float, float], lang: str) -> str:
+        return f"{lang}|{cell[0]:.2f}|{cell[1]:.2f}"
+
+    def get(self, cell: tuple[float, float], lang: str) -> dict | None:
+        return self.places.get(self.key(cell, lang))
+
+    def put(self, cell: tuple[float, float], lang: str, address: dict):
+        key = self.key(cell, lang)
+        self.places.pop(key, None)  # re-added at the end: the newest names are kept longest
+        self.places[key] = {field: address[field] for field in ADDRESS_FIELDS if field in address}
+        while len(self.places) > MAX_SAVED_PLACES:
+            del self.places[next(iter(self.places))]
+        self.changed = True
+
+    def dumps(self) -> str:
+        return json.dumps(self.places, ensure_ascii=False, separators=(",", ":"))
+
+
+def look_up_cells(spots: list[tuple[tuple[float, float], str, str]], lang: str, book: PlaceBook):
+    """Yield (cell, address) for each (cell, lat, lon), one OpenStreetMap request per second,
+    saving every answer in `book`. Only real requests are spaced out."""
+    for i, (cell, lat, lon) in enumerate(spots):
+        if i:
             time.sleep(1)  # Nominatim allows at most 1 request per second
-        address = addresses[cell]
-        if address.get("country_code") == COUNTRY_CODE:
-            yield {**fire, "address": address}
+        book.put(cell, lang, look_up_address(lat, lon, lang))
+        yield cell, book.get(cell, lang)
 
 
 # --- Industrial heat ----------------------------------------------------------

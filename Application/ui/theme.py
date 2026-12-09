@@ -98,12 +98,7 @@ SAFE_LEVELS = {"Very low", "Low"}
 CASE_ICONS = {"natural": "forest/sun_icon.png", "glass": "forest/broken_glass_icon.png", "flammable": "forest/cigarette_icon.png"}
 CASE_TINTS = {"natural": "#FFFBEB", "glass": "#EFF6FF", "flammable": "#FFF7ED"}
 
-HOME, FIRE_SPREAD, FIRES_HAPPENING = 0, 1, 2
-SIDE_COLUMN = 88  # Home weather card: width of the temperature and picture columns either side of the gauge
-NAV_HEIGHT = 66  # the floating glass tab bar
-NAV_GAP = 10  # space under it (above the phone's own navigation bar)
+TODAY, FORECAST, FIRES, SIMULATION = 0, 1, 2, 3  # the three tabs, and the full-screen simulation
+NAV_HEIGHT = 68  # the tab bar along the bottom
+NAV_GAP = 0
 NAV_SPACE = NAV_HEIGHT + NAV_GAP  # how much of each screen's bottom the bar covers
-
-
-
-EDGE = 18  # height of the soft, blurred band at the top and bottom of every screen

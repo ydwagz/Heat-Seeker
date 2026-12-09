@@ -3,21 +3,24 @@
 
 [project]
 name = "heat-seeker"
-version = "2.0.1"
+version = "2.1.0"
 description = "Heat risk, fire risk and live fires for Georgia"
 requires-python = ">=3.12"
 # Only what the app needs on a phone (requirements.txt one folder up is for the PC and also
 # has flet-desktop, which a phone doesn't use).
 dependencies = [
-    "flet==1.1.2",
-    "flet-notifications==1.1.2",  # morning messages and temperature alerts
-    "flet-map==1.1.2",  # the satellite map on the Fires screen
+    "flet==1.1.4",
+    "flet-notifications==1.1.4",  # morning messages and temperature alerts
+    "flet-map==1.1.4",  # the satellite map on the Fires screen
     "requests==2.34.2",
     "python-dotenv==1.2.4",
     "truststore==0.10.5",
 ]
 
 [tool.flet]
+# Android only installs an update whose build number is higher than the installed one:
+# raise this by 1 for every APK you hand out.
+build_number = 2
 org = "com.heatseeker"  # with the project name this gives the app id com.heatseeker.heat_seeker
 product = "Heat Seeker"  # name under the app icon
 company = "Heat Seeker"

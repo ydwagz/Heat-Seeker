@@ -1,0 +1,761 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heat Seeker Redesign</title>
+<meta name="claude:search" content="A clickable phone prototype of a redesigned wildfire-warning app for Georgia. You tap through first launch, today's fire danger, a forest fire simulation, a 7-day forecast and a map of fires, and switch between a calm and a dangerous day. Forest-green app screens in a phone frame beside a small control panel, like a product design prototype.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600;700&family=Noto+Sans+Georgian:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: plain and calm, like a ranger station's warning board; urgent only when the day is
+   IDEA: the fire lookout's danger sign: one board, one word, what to do
+   PICTURE: the working phone prototype itself
+   COLOUR and TYPE: lookout green band, sage page, white boards; the app's six danger colours; Barlow Condensed, Inter, Noto Sans Georgian
+   LAYOUT: phone left, controls right; every screen side by side below */
+:root{color-scheme:light dark;--pg:light-dark(#E2E9E1,#0E1813);--pi:light-dark(#18211C,#E4ECE6);--pm:light-dark(#4A5650,#A7B6AD);--pl:light-dark(#C9D4C8,#2A3B32);--pc:light-dark(#F3F6F2,#15231C);--pa:light-dark(#2B6A4C,#7CC49B)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--pg);color:var(--pi);font:16px/1.55 Inter,"Noto Sans Georgian",system-ui,sans-serif;overflow-x:clip}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0}
+:focus-visible{outline:3px solid #2B6A4C;outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto;padding:clamp(20px,4vw,48px) max(4vw,16px) 8px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:clamp(24px,4vw,56px);align-items:start}
+.panel h1{font:700 clamp(34px,4vw,48px)/1.05 "Barlow Condensed","Noto Sans Georgian",sans-serif;margin:8px 0 12px;text-wrap:balance}
+.panel p{margin:0 0 14px;color:var(--pm);max-width:60ch}
+.ctl{margin:22px 0 0}.ctl>span{display:block;font-weight:600;font-size:14px;margin-bottom:8px}
+.pseg{display:inline-flex;border:1px solid var(--pl);border-radius:12px;padding:3px;background:var(--pc)}
+.pseg button{min-height:40px;padding:0 16px;border-radius:9px;font-size:15px;font-weight:500;color:var(--pm)}
+.pseg button[aria-pressed=true]{background:var(--pa);color:light-dark(#fff,#0E1813)}
+.pbtn{min-height:44px;padding:0 18px;border-radius:12px;border:1px solid var(--pl);background:var(--pc);font-weight:600;font-size:15px}
+.changes{margin:26px 0 0;padding:0;list-style:none;border-top:1px solid var(--pl)}
+.changes li{padding:12px 0;border-bottom:1px solid var(--pl);color:var(--pi)}
+.changes b{display:block;font:600 20px/1.2 "Barlow Condensed",sans-serif}
+.changes span{color:var(--pm);font-size:15px}
+.note{font-size:14px;color:var(--pm);margin-top:18px}
+.over{max-width:1240px;margin:0 auto;padding:24px max(4vw,16px) 56px}
+.over h2{font:700 30px/1.1 "Barlow Condensed",sans-serif;margin:0 0 4px}
+.over>p{margin:0 0 16px;color:var(--pm)}
+.strip{display:flex;gap:18px;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px 2px 14px}
+.tw{flex:none;scroll-snap-align:start;width:176px;text-align:left;cursor:pointer;border-radius:22px}
+.tbox{display:block;width:176px;height:381px;border-radius:22px;overflow:hidden;border:1px solid var(--pl);position:relative;background:#EDF1EC}
+.tw:hover .tbox{border-color:var(--pa)}
+.tw small{display:block;font-size:14px;font-weight:600;margin-top:8px}
+.thumb{position:absolute;left:0;top:0;width:390px;height:844px;transform:scale(.4513);transform-origin:0 0;pointer-events:none}
+.thumb *{animation:none!important;transition:none!important}
+@media(max-width:900px){.wrap{grid-template-columns:minmax(0,1fr);justify-items:center}.panel{width:100%;max-width:560px}}
+
+/* ---------- the phone (the app is light-only, so it keeps its own colours) ---------- */
+.phone{width:min(390px,calc(100vw - 32px));height:844px;border-radius:46px;background:#101814;padding:9px;box-shadow:0 40px 70px -40px rgba(0,0,0,.5);flex:none}
+.scr{--band:#1F4D3A;--canvas:#EDF1EC;--card:#fff;--panel:#E3EAE2;--line:#D3DDD2;--pine:#2B6A4C;--mint:#DCEBDF;--ink:#18211C;--muted:#4A5650;--faint:#6A756F;
+  position:relative;width:100%;height:100%;border-radius:37px;overflow:hidden;background:var(--canvas);color:var(--ink);font:15px/1.45 Inter,"Noto Sans Georgian",sans-serif;display:flex;flex-direction:column;color-scheme:light}
+.thumb .scr{border-radius:0}
+.D{font-family:"Barlow Condensed","Noto Sans Georgian",sans-serif}
+.band{background:var(--band);color:#fff;padding:18px 16px 14px;flex:none}
+.brow{display:flex;align-items:center;justify-content:space-between}
+.brand{display:flex;align-items:center;gap:10px;font:700 25px/1 "Barlow Condensed",sans-serif}
+.brand img,.loading img{height:24px;width:auto;filter:brightness(0) invert(1)}
+.ib{width:44px;height:44px;display:grid;place-items:center;border-radius:12px;color:#fff}
+.chip{margin-top:10px;display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 14px 0 12px;border-radius:20px;background:rgba(255,255,255,.13);color:#fff;font-weight:600;font-size:16px}
+.body{flex:1;overflow-y:auto;padding:16px 16px 28px;scrollbar-width:none;position:relative}
+.body::-webkit-scrollbar{display:none}
+.h1{font:700 34px/1.05 "Barlow Condensed","Noto Sans Georgian",sans-serif;margin:4px 0 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin-top:12px}
+.cap{font-size:14px;font-weight:500;color:var(--muted)}
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:50px;border-radius:14px;background:var(--pine);color:#fff;font-weight:600;font-size:16px;margin-top:14px;text-align:center;padding:6px 14px}
+.btn2{display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 16px;white-space:nowrap;flex:none;border-radius:12px;border:1px solid var(--line);background:var(--card);font-weight:600;color:var(--pine)}
+.tabs{flex:none;display:grid;grid-template-columns:repeat(3,1fr);background:var(--card);border-top:1px solid var(--line);padding:8px 6px 16px}
+.tab{display:flex;flex-direction:column;align-items:center;gap:3px;font-weight:600;font-size:13px;color:var(--muted);min-height:58px;text-align:center;line-height:1.15}
+.tab .ti{width:58px;height:32px;border-radius:16px;display:grid;place-items:center}
+.tab[aria-current=page]{color:var(--pine)}.tab[aria-current=page] .ti{background:var(--pine);color:#fff}
+
+/* Today */
+.verdict{border-radius:20px;padding:18px;background:var(--tint);border:1px solid color-mix(in srgb,var(--lv) 30%,transparent)}
+.lvword{font-weight:700;line-height:.95;color:var(--lv);margin:6px 0 10px;overflow-wrap:anywhere}
+.mean{margin:0;font-size:17px;font-weight:500;line-height:1.4;text-wrap:pretty}
+.scale{position:relative;margin:22px 0 6px;display:grid;grid-template-columns:repeat(6,1fr);gap:3px}
+.scale i{height:8px;border-radius:4px}
+.marker{position:absolute;top:-13px;width:0;height:0;margin-left:-7px;border:7px solid transparent;border-top:9px solid var(--ink);border-bottom:0}
+.ends{display:flex;justify-content:space-between;gap:12px;font-size:12px;color:var(--muted)}
+.live{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);margin-top:12px}
+.dot{width:8px;height:8px;border-radius:50%;background:#1E7A46;flex:none;animation:pulse 2s ease-in-out infinite}
+.door{display:block;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px 16px 15px;margin-top:12px}
+.dh{display:flex;justify-content:space-between;align-items:center;gap:10px;font:600 22px/1.1 "Barlow Condensed","Noto Sans Georgian",sans-serif}
+.dh svg{color:var(--faint);flex:none}
+.dt{font-size:14px;color:var(--muted);margin-top:10px;text-wrap:pretty}
+.dt b{color:var(--ink)}
+.mini{display:grid;grid-template-columns:repeat(10,1fr);gap:2px;margin-top:12px}
+.tr{width:100%;aspect-ratio:1;display:block;transition:color .3s}
+.tr.s0{color:#1A7F4B}.tr.s1{color:#15803D}.tr.s2{color:#22915A}.tr.s3{color:#166534}
+.tr.f{color:#F97316;animation:flick .4s ease-in-out infinite}.tr.b{color:#57534E}
+.gmap{display:block;width:100%;height:auto;margin-top:10px}
+.bars{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;align-items:end;height:74px;margin-top:12px}
+.bars div{display:flex;flex-direction:column;align-items:center;gap:4px;height:100%;justify-content:flex-end}
+.bars i{width:72%;border-radius:5px 5px 2px 2px;display:block}
+.bars .now i{outline:2px solid var(--ink);outline-offset:1px}
+.bars span{font-size:11px;color:var(--muted);line-height:1}
+.heat{display:flex;gap:12px;align-items:flex-start}
+.heat .hv{font:700 28px/1 "Barlow Condensed","Noto Sans Georgian",sans-serif;margin:4px 0 2px}
+.wx{display:flex;align-items:center;gap:12px;background:var(--panel);border-radius:16px;padding:10px 14px;margin-top:12px}
+.wx img{width:42px;height:42px}
+.wx .t{font:700 30px/1 "Barlow Condensed",sans-serif}
+.wx ul{list-style:none;margin:0 0 0 auto;padding:0;display:grid;gap:2px;font-size:13px;color:var(--muted)}
+.wx li{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.more{position:absolute;left:50%;bottom:100px;transform:translateX(-50%);z-index:5;display:flex;align-items:center;gap:6px;background:var(--band);color:#fff;border-radius:18px;padding:8px 14px;font-size:13px;font-weight:600;transition:opacity .3s}
+
+/* sheets */
+.scrim{position:absolute;inset:0;z-index:20;background:rgba(10,22,16,.48);display:flex;align-items:flex-end}
+.sheet{width:100%;max-height:88%;overflow-y:auto;background:var(--canvas);border-radius:26px 26px 0 0;padding:8px 20px 26px;scrollbar-width:none}
+.grab{width:40px;height:5px;border-radius:3px;background:#B9C5B8;margin:4px auto 12px}
+.shead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.shead h2{font:700 30px/1.05 "Barlow Condensed","Noto Sans Georgian",sans-serif;margin:4px 0 6px}
+.close{width:44px;height:44px;display:grid;place-items:center;border-radius:12px;color:var(--muted);flex:none}
+.acts{list-style:none;margin:12px 0 0;padding:0}
+.acts li{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--line);font-size:16px}
+.acts li svg{flex:none;margin-top:1px}
+.call{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:16px}
+.call .btn{background:#C62828;margin-top:10px}
+.mission{margin:16px 0 0;font-size:15px;color:var(--muted)}
+.rows{margin:10px 0 0;padding:0;list-style:none}
+.rows li{display:flex;justify-content:space-between;gap:12px;padding:11px 0;border-bottom:1px solid var(--line)}
+.rows li span:first-child{color:var(--muted)}
+.rows li span:last-child{text-align:right;font-weight:500}
+.seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card);margin-top:8px}
+.seg button{min-height:46px;font-weight:600}
+.seg button[aria-pressed=true]{background:var(--pine);color:#fff}
+.lbl{font-weight:600;margin-top:18px}
+.ntf{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:10px}
+.ntf .top{display:flex;gap:12px;align-items:flex-start}
+.ntf b{display:block;font-size:16px}
+.ntf p{margin:3px 0 0;color:var(--muted);font-size:14px}
+.sw{width:52px;height:32px;border-radius:16px;background:#C3CEC2;position:relative;flex:none;margin-left:auto;transition:background .2s}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#fff;transition:transform .2s;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.sw[aria-checked=true]{background:var(--pine)}.sw[aria-checked=true]::after{transform:translateX(20px)}
+.ntf .when{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);font-size:15px}
+.ntf select{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--canvas);padding:0 10px;font-weight:600;font-size:16px}
+.ntf.off .when{opacity:.45}
+
+/* first launch and loading */
+.obtop{background:var(--band);color:#fff;padding:20px 20px 16px;flex:none}
+.prog{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:16px}
+.prog i{height:4px;border-radius:2px;background:rgba(255,255,255,.25)}.prog i.on{background:#fff}
+.obstep{font-size:13px;color:rgba(255,255,255,.8);margin-top:8px}
+.obbody{flex:1;overflow-y:auto;padding:22px 20px}
+.obfoot{flex:none;padding:12px 20px 22px;display:grid;gap:8px}
+.obfoot .btn{margin:0}
+.back{min-height:44px;color:var(--muted);font-weight:600}
+.lang{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:70px;padding:0 18px;border-radius:16px;border:1px solid var(--line);background:var(--card);font-size:20px;font-weight:600;margin-top:12px}
+.lang[aria-pressed=true]{border:2px solid var(--pine);background:var(--mint)}
+.ring2{width:24px;height:24px;border-radius:50%;border:2px solid #B9C5B8;display:grid;place-items:center}
+.lang[aria-pressed=true] .ring2{border-color:var(--pine);background:var(--pine);color:#fff}
+.does{list-style:none;margin:8px 0 0;padding:0}
+.does li{display:flex;gap:14px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line);font-size:17px;font-weight:500;text-wrap:pretty}
+.does .ic{width:52px;height:52px;border-radius:14px;display:grid;place-items:center;flex:none}
+.loading{flex:1;background:var(--band);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px;text-align:center}
+.loading img{height:52px;width:auto}
+.loading .nm{font:700 44px/1 "Barlow Condensed",sans-serif;margin:16px 0 6px}
+.loading p{margin:0;color:rgba(255,255,255,.8)}
+.lstrip{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;width:220px;margin:34px 0 12px}
+.lstrip i{height:6px;border-radius:3px;opacity:.18;transition:opacity .25s}
+.lstrip i.on{opacity:1}
+.lstep{font-size:14px;color:rgba(255,255,255,.75);min-height:20px}
+
+/* simulation */
+.simtop{flex:none;background:var(--band);color:#fff;padding:14px 12px 14px 6px;display:flex;align-items:center;gap:4px}
+.simtop h2{font:700 24px/1.1 "Barlow Condensed",sans-serif;margin:0}
+.cases{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.case{display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 4px;border-radius:14px;border:1px solid var(--line);background:var(--card);font-size:13px;font-weight:600;text-align:center;line-height:1.2;min-height:76px}
+.case img{width:30px;height:30px}
+.case[aria-pressed=true]{border:2px solid var(--pine);background:var(--mint)}
+.forest{display:grid;grid-template-columns:repeat(10,1fr);gap:3px;background:#E3EAE2;border-radius:16px;padding:12px;margin-top:12px}
+.windl{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;font-size:14px;color:var(--muted)}
+.res{display:flex;align-items:baseline;gap:10px;margin-top:14px}
+.res .n{font:700 56px/1 "Barlow Condensed",sans-serif}
+.run{font-size:14px;color:var(--muted);margin-top:8px;min-height:21px}
+
+/* forecast */
+.gauge{display:block;width:100%;height:auto;max-width:300px;margin:0 auto}
+.needle{transform-box:view-box;transform-origin:150px 150px}
+.why{list-style:none;margin:6px 0 0;padding:0}
+.why li{display:flex;gap:12px;padding:12px 0;border-top:1px solid color-mix(in srgb,var(--lv) 22%,transparent)}
+.why b{display:block}.why span{color:var(--muted);font-size:14px}
+.fwi{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;color:var(--faint);margin-top:6px}
+.wk{list-style:none;margin:6px 0 0;padding:0}
+.wk li{display:grid;grid-template-columns:minmax(0,1fr) 34px 44px minmax(0,1.1fr);align-items:center;gap:8px;padding:8px 10px;border-radius:12px}
+.wk li.now{outline:2px solid var(--pine);outline-offset:-2px;background:var(--mint)}
+.wk img{width:30px;height:30px}
+.wk .tm{font:600 20px/1 "Barlow Condensed",sans-serif;text-align:right}
+.wk .lv{font-weight:600;font-size:14px;display:flex;align-items:center;gap:6px;justify-content:flex-end;text-align:right}
+.wk .lv i{width:10px;height:10px;border-radius:3px;flex:none}
+.peak{margin:8px 0 0;font-size:14px;color:var(--muted)}
+.hc{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.hc label{font-size:13px;color:var(--muted);display:grid;gap:4px}
+.hc input{width:100%;min-height:46px;border:1px solid var(--line);border-radius:12px;padding:0 12px;font-size:16px;background:var(--canvas)}
+.hcres{margin-top:12px;padding:12px;border-radius:12px;background:var(--panel)}
+
+/* fires */
+.sum{font:700 24px/1.15 "Barlow Condensed","Noto Sans Georgian",sans-serif;margin:0}
+.sum2{font-size:14px;color:var(--muted);margin:4px 0 0}
+.mapc{background:#DCE6EA;border:1px solid var(--line);border-radius:18px;margin-top:12px;overflow:hidden}
+.mapc svg{display:block;width:100%;height:auto}
+.leg{display:flex;flex-wrap:wrap;gap:6px 14px;padding:10px 12px;background:var(--card);font-size:13px;color:var(--muted)}
+.leg span{display:inline-flex;align-items:center;gap:6px;flex:none;white-space:nowrap}
+.fl{list-style:none;margin:12px 0 0;padding:0}
+.fl li+li{margin-top:8px}
+.fl button{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px}
+.fl .fi{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;flex:none}
+.fl b{display:block;font-size:16px}.fl span{font-size:14px;color:var(--muted)}
+.fl svg.ch{margin-left:auto;color:var(--faint);flex:none}
+.empty{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-top:12px;color:var(--muted)}
+.empty b{display:block;color:var(--ink);font-size:16px;margin-bottom:2px}
+.pick{display:block;width:100%;text-align:left;min-height:50px;padding:0 4px;border-bottom:1px solid var(--line);font-size:17px;font-weight:500}
+.pick[aria-pressed=true]{color:var(--pine);font-weight:700}
+.fresh .rise{animation:rise .5s cubic-bezier(.2,.8,.2,1) both}
+.fresh .d1{animation-delay:.12s}.fresh .d2{animation-delay:.22s}.fresh .d3{animation-delay:.32s}.fresh .d4{animation-delay:.42s}.fresh .d5{animation-delay:.5s}
+.fresh .marker{animation:slide .9s .25s cubic-bezier(.2,.8,.2,1) both}
+.fresh .needle{animation:needle 1.1s .2s cubic-bezier(.2,.8,.2,1) both}
+.sfresh.scrim{animation:fade .2s both}.sfresh .sheet{animation:up .32s cubic-bezier(.2,.8,.2,1) both}
+.ring{transform-box:fill-box;transform-origin:center;animation:ring 2.4s ease-out infinite}
+@keyframes pulse{50%{opacity:.3}}
+@keyframes ring{0%{transform:scale(1);opacity:.6}100%{transform:scale(2.6);opacity:0}}
+@keyframes flick{50%{transform:scale(.84)}}
+@keyframes rise{from{opacity:0;transform:translateY(16px)}}
+@keyframes slide{from{left:0}}
+@keyframes needle{from{transform:rotate(0)}}
+@keyframes fade{from{opacity:0}}
+@keyframes up{from{transform:translateY(100%)}}
+@media(prefers-reduced-motion:reduce){.scr,.scr *{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="tree" viewBox="0 0 24 24"><path fill="currentColor" d="M12 1.5 5.2 11h3.1L4 17.5h6.9V22h2.2v-4.5H20L15.7 11h3.1z"/></symbol></svg>
+<main class="wrap">
+  <div class="phone"><div class="scr" id="app"></div></div>
+  <section class="panel" aria-label="Prototype controls">
+    <h1>Heat Seeker, redesigned</h1>
+    <p>A clickable prototype of the new design. Tap through it as you would the app. Nothing in the real app has changed yet.</p>
+    <div class="ctl"><span>Weather in the prototype</span><div class="pseg" id="dayseg"></div></div>
+    <div class="ctl"><span>Language</span><div class="pseg" id="langseg"></div></div>
+    <div class="ctl"><button class="pbtn" data-act="restart">Start again from first launch</button></div>
+    <ul class="changes">
+      <li><b>Opens on the answer</b><span>Today's fire danger in plain words, what it means, and what to do. Weather moves to a small strip.</span></li>
+      <li><b>Nothing hides behind a tab</b><span>Today previews the forest simulation, nearby fires and the week, and each preview opens its screen.</span></li>
+      <li><b>First launch explains before it asks</b><span>Language, then what the app does, then the warnings, each said in plain words.</span></li>
+      <li><b>Movement means something</b><span>The live dot, the danger marker, burning trees and fire dots move. Nothing moves just to decorate.</span></li>
+    </ul>
+    <p class="note">The dangerous day uses the made-up weather and fires from the app's test mode. The calm day is a rainy December day. Georgian is in place for first launch, Today and the tabs, as a draft to check. The other screens stay in English for now.</p>
+  </section>
+</main>
+<section class="over" aria-labelledby="ovh">
+  <h2 id="ovh">Every screen</h2>
+  <p>Select a screen to open it in the phone.</p>
+  <div class="strip" id="strip"></div>
+</section>
+<script>
+{
+const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const DL = ['Very low','Low','Moderate','High','Very high','Extreme'];
+const DC = {'Very low':['#1E7A46','#E3F3E8'],'Low':['#2F8A3E','#E5F3E2'],'Moderate':['#A87C00','#FDF3C4'],'High':['#D9630B','#FFE8D2'],'Very high':['#C62828','#FDE0DE'],'Extreme':['#8E1414','#F9D0CD']};
+const HC = {'Safe':'#1E7A46','Caution':'#A87C00','Extreme Caution':'#D9630B','Danger':'#C62828','Extreme Danger':'#8E1414'};
+const FIRE_C = {small:'#EAB308',medium:'#F97316',large:'#DC2626'};
+const CITIES = {Tbilisi:[41.72,44.79],Kutaisi:[42.27,42.70],Batumi:[41.64,41.64],Rustavi:[41.55,45.00],Gori:[41.98,44.11],Zugdidi:[42.51,41.87],Telavi:[41.92,45.47],Borjomi:[41.84,43.38]};
+const CITY_KA = {Tbilisi:'თბილისი',Kutaisi:'ქუთაისი',Batumi:'ბათუმი',Rustavi:'რუსთავი',Gori:'გორი',Zugdidi:'ზუგდიდი',Telavi:'თელავი',Borjomi:'ბორჯომი'};
+const WD = {en:{s:['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],l:['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']},
+            ka:{s:['ორშ','სამ','ოთხ','ხუთ','პარ','შაბ','კვ'],l:['ორშაბათი','სამშაბათი','ოთხშაბათი','ხუთშაბათი','პარასკევი','შაბათი','კვირა']}};
+const TODAY_WD = 2; /* Wednesday 9 December 2026 */
+const DAYS = {
+  danger:{t:38,rh:15,wind:25,dir:'W',push:'east',w:[1,0],clouds:10,sky:'sun',level:'Extreme',fwi:54.2,updated:'14:30',
+    sim:{natural:{avg:21,chance:68,worst:87,lvl:'High',p:.27,go:true},glass:{avg:50,chance:91,worst:96,lvl:'Extreme',p:.42,go:true},cig:{avg:38,chance:84,worst:93,lvl:'Very high',p:.35,go:true}},
+    week:[['Extreme',38,'sun'],['Very high',36,'sun'],['Very high',35,'sun'],['High',33,'sun'],['Moderate',29,'cloud'],['High',31,'sun'],['Very high',34,'sun']],
+    why:[['drop','No rain for 12 days','The forest floor has dried out, deep down.'],['wind','Wind 25 km/h from the west','A fire would spread fast, toward the east.'],['thermo','38° with 15% humidity','Hot, dry air pulls the last water out of grass and leaves.']],
+    fires:[{place:'Sagarejo',region:'Kakheti',lat:41.73,lon:45.33,when:'Today, 20:06',size:'large',seen:5,mw:42.1},
+      {place:'Kutaisi',region:'Imereti',lat:42.27,lon:42.73,when:'Today, 21:06',size:'medium',seen:3,mw:18.4},
+      {place:'Aspindza',region:'Samtskhe-Javakheti',lat:41.57,lon:43.25,when:'Yesterday, 20:06',size:'small',seen:1,mw:3.2},
+      {place:'Gulripshi',region:'Abkhazia',lat:42.93,lon:41.10,when:'7 Dec, 21:06',size:'small',seen:2,mw:4.0,old:true},
+      {place:'Lagodekhi',region:'Kakheti',lat:41.83,lon:46.28,when:'6 Dec, 20:06',size:'medium',seen:2,mw:12.7,old:true},
+      {factory:true,place:'Kveda Sakara',region:'Imereti',lat:42.11,lon:43.02,when:'Today, 03:06',site:'Zestaponi Ferroalloy Factory',days:6}],
+    world:1512},
+  calm:{t:10,rh:84,wind:14,dir:'NW',push:'south-east',w:[.7,.7],clouds:100,sky:'rain',level:'Very low',fwi:1.4,updated:'09:10',
+    sim:{natural:{avg:0,chance:0,go:false,why:'wet'},glass:{avg:0,chance:0,go:false,why:'clouds'},cig:{avg:2,chance:9,worst:14,lvl:'Very low',p:.1,go:true}},
+    week:[['Very low',10,'rain'],['Very low',9,'rain'],['Low',12,'cloud'],['Low',13,'sun'],['Moderate',15,'sun'],['Low',13,'cloud'],['Very low',11,'rain']],
+    why:[['drop','Rain today and yesterday','Grass, leaves and the ground are wet.'],['wind','Light wind, 14 km/h','A fire would spread slowly.'],['thermo','10° with 84% humidity','Cool, damp air keeps everything moist.']],
+    fires:[],world:1388}
+};
+const STR = {en:{
+  'lv.Very low':'Very low','lv.Low':'Low','lv.Moderate':'Moderate','lv.High':'High','lv.Very high':'Very high','lv.Extreme':'Extreme',
+  'mean.Very low':'The forest is damp. A fire would struggle to start or spread.','mean.Low':'A fire could start, but it would spread slowly.',
+  'mean.Moderate':'Dry spots can catch. Be careful with any open flame.','mean.High':'Dry grass and leaves can catch from a single spark.',
+  'mean.Very high':'A small spark can become a forest fire within minutes.','mean.Extreme':'Any spark can start a fire that spreads fast and is hard to stop.',
+  fdt:'Fire danger today',wycd:'What you can do',live:'Live · updated {t}',
+  door1:'What a fire would do here',door1t:'A dropped cigarette today: <b>{n} of 100 trees</b> would burn.',
+  door2:'Fires near you',door2t:'<b>{n} fires</b> in Georgia this week. The nearest is {km} km away.',door2none:'No fires spotted in Georgia this week.',
+  door3:'The week ahead',door3t:'Worst day: <b>{d}</b> ({l}).',today:'today',Today:'Today',
+  heatcap:'For you: heat',feels:'Feels like {t}',
+  'hl.Safe':'Safe','hl.Caution':'Caution','hl.Extreme Caution':'Extreme caution','hl.Danger':'Danger','hl.Extreme Danger':'Extreme danger',
+  'ha.Safe':'Comfortable. Nothing special to do.','ha.Caution':'Take breaks in the shade and drink water.','ha.Extreme Caution':'Stay out of the midday sun and drink water.',
+  'ha.Danger':'Avoid hard work outdoors. Check on older neighbours.','ha.Extreme Danger':'Stay indoors through the heat of the day.',
+  hum:'humidity',wind:'wind',cloud:'cloud',kmh:'{n} km/h',more:'More below',
+  'tab.today':'Today','tab.forecast':'Forecast','tab.fires':'Fires',settings:'Settings',
+  tagline:'Heat and fire risk for Georgia',lw:'Checking today’s weather…',ld:'Working out fire danger…',lr:'Ready',
+  obstep:'Step {n} of 3',ob2t:'What Heat-Seeker does',ob2a:'Tells you how likely a forest fire is today, and what to do.',
+  ob2b:'Shows fires that satellites have spotted in Georgia.',ob2c:'Shows what a fire would do to a forest in today’s weather.',
+  ob3t:'Warnings',ob3i:'Heat-Seeker can tell you when it matters. You can change this later in Settings.',
+  mt:'Morning message',md:'Each morning: the weather and a tip for the day, with a fire warning when the danger is high.',mat:'Arrives at',
+  at:'Big temperature change',ad:'When it gets {n} warmer or colder than at the same time yesterday.',aat:'Warn me at',
+  next:'Next',back:'Back',start:'Start',dirs:{N:'N',NW:'NW',W:'W'}
+},ka:{
+  'lv.Very low':'ძალიან დაბალი','lv.Low':'დაბალი','lv.Moderate':'ზომიერი','lv.High':'მაღალი','lv.Very high':'ძალიან მაღალი','lv.Extreme':'უკიდურესი',
+  'mean.Very low':'ტყე ნესტიანია. ხანძარი ძნელად გაჩნდება და გავრცელდება.','mean.Low':'ხანძარი შეიძლება გაჩნდეს, მაგრამ ნელა გავრცელდება.',
+  'mean.Moderate':'მშრალი ადგილები შეიძლება აალდეს. ფრთხილად იყავით ღია ცეცხლთან.','mean.High':'მშრალი ბალახი და ფოთლები ერთი ნაპერწკლისგანაც შეიძლება აალდეს.',
+  'mean.Very high':'პატარა ნაპერწკალი რამდენიმე წუთში შეიძლება ტყის ხანძრად იქცეს.','mean.Extreme':'ნებისმიერ ნაპერწკალს შეუძლია გააჩინოს ხანძარი, რომელიც სწრაფად ვრცელდება და ძნელად ქრება.',
+  fdt:'ხანძრის საფრთხე დღეს',wycd:'რა შეგიძლიათ გააკეთოთ',live:'ცოცხალი მონაცემები · განახლდა {t}',
+  door1:'რას იზამდა აქ ხანძარი',door1t:'დღეს დაგდებული სიგარეტი: <b>100-დან {n} ხე</b> დაიწვებოდა.',
+  door2:'ხანძრები თქვენთან ახლოს',door2t:'საქართველოში ამ კვირაში <b>{n} ხანძარია</b>. უახლოესი {km} კმ-შია.',door2none:'ამ კვირაში საქართველოში ხანძარი არ დაფიქსირებულა.',
+  door3:'მომავალი კვირა',door3t:'ყველაზე საშიში დღე: <b>{d}</b> ({l}).',today:'დღეს',Today:'დღეს',
+  heatcap:'თქვენთვის: სიცხე',feels:'იგრძნობა როგორც {t}',
+  'hl.Safe':'უსაფრთხო','hl.Caution':'სიფრთხილე','hl.Extreme Caution':'დიდი სიფრთხილე','hl.Danger':'საშიში','hl.Extreme Danger':'უკიდურესად საშიში',
+  'ha.Safe':'კომფორტულია. განსაკუთრებული არაფერია საჭირო.','ha.Caution':'დაისვენეთ ჩრდილში და დალიეთ წყალი.','ha.Extreme Caution':'შუადღისას მზეზე ნუ იქნებით და დალიეთ წყალი.',
+  'ha.Danger':'მოერიდეთ მძიმე შრომას გარეთ. მოინახულეთ ხანდაზმული მეზობლები.','ha.Extreme Danger':'დღის სიცხეში შენობაში დარჩით.',
+  hum:'ტენიანობა',wind:'ქარი',cloud:'ღრუბელი',kmh:'{n} კმ/სთ',more:'ქვემოთ მეტია',
+  'tab.today':'დღეს','tab.forecast':'პროგნოზი','tab.fires':'ხანძრები',settings:'პარამეტრები',
+  tagline:'სიცხისა და ხანძრის რისკი საქართველოში',lw:'ამინდის შემოწმება…',ld:'ხანძრის საფრთხის გამოთვლა…',lr:'მზადაა',
+  obstep:'ნაბიჯი {n} / 3',ob2t:'რას აკეთებს Heat-Seeker',ob2a:'გეუბნებათ, რამდენად სავარაუდოა დღეს ტყის ხანძარი და რა უნდა გააკეთოთ.',
+  ob2b:'გაჩვენებთ ხანძრებს, რომლებიც თანამგზავრებმა საქართველოში შენიშნეს.',ob2c:'გაჩვენებთ, რას იზამდა ხანძარი ტყეში დღევანდელ ამინდში.',
+  ob3t:'გაფრთხილებები',ob3i:'Heat-Seeker შეგატყობინებთ, როცა ეს მნიშვნელოვანია. შემდეგ პარამეტრებში შეცვლა შეგიძლიათ.',
+  mt:'დილის შეტყობინება',md:'ყოველ დილით: ამინდი და რჩევა დღისთვის, ხანძრის გაფრთხილებით, როცა საფრთხე მაღალია.',mat:'მოვა',
+  at:'ტემპერატურის დიდი ცვლილება',ad:'როცა გუშინდელთან შედარებით {n}-ით თბილა ან ცივა.',aat:'გამაფრთხილეთ',
+  next:'შემდეგი',back:'უკან',start:'დაწყება',dirs:{N:'ჩრ',NW:'ჩრ-დას',W:'დას'}
+}};
+const ACTS = {
+  'Very low':[['check','Fires are unlikely to spread today.'],['flame','Campfires are fine in a fire pit. Put them out with water before you leave.'],['cig','Still put cigarettes out and take the butts with you.']],
+  'Low':[['check','Take normal care with fire outdoors.'],['flame','Use fire pits only, and put fires out with water.'],['cig','Don’t throw cigarette butts on the ground.']],
+  'Moderate':[['flame','Keep campfires and barbecues small, and never leave them.'],['drop','Keep water nearby and put fires out completely.'],['cig','Put cigarettes out properly and take the butts with you.'],['bottle','Take glass bottles home: broken glass can start a fire in the sun.']],
+  'High':[['noflame','Don’t light campfires or barbecues outdoors.'],['cig','Don’t throw cigarette butts: put them out and take them with you.'],['bottle','Take glass bottles home: broken glass can start a fire in the sun.']],
+  'Very high':[['noflame','No open fires anywhere outdoors.'],['cig','Don’t smoke in or near the forest.'],['car','Don’t park on dry grass: a hot exhaust can set it alight.'],['bottle','Take glass bottles home: broken glass can start a fire in the sun.']],
+  'Extreme':[['noflame','Don’t light any fire outdoors, not even a cigarette.'],['car','Don’t park on dry grass: a hot exhaust can set it alight.'],['bottle','Take glass bottles home: broken glass can start a fire in the sun.'],['bag','If you live near a forest, keep a bag ready and know your way out.']]
+};
+const CASES = {natural:['Heat alone','sun_icon.png','Trees catching fire from heat and dry air, with nothing else in the forest.'],
+  glass:['Broken glass','broken_glass_icon.png','Broken glass can focus sunlight onto dry leaves. It only starts fires in daylight.'],
+  cig:['Cigarette','cigarette_icon.png','A cigarette butt thrown onto dry grass or leaves can smoulder and start a fire, by day or by night.']};
+const SIMMEAN = {'Very low':'That’s very low. Today a spark would most likely go out.','Low':'That’s low. A fire would stay small if it’s caught early.',
+  'Moderate':'That’s moderate. A fire left alone would keep growing.','High':'That’s high. One careless spark today could cost a forest.',
+  'Very high':'That’s very high. One spark could burn most of a forest.','Extreme':'That’s extreme. Half a forest or more could burn from one spark.'};
+
+const S = {day:'danger',lang:'en',unit:'C',city:'Tbilisi',view:'ob',ob:1,tab:'today',sheet:null,fire:0,case:'cig',run:1,
+  morning:true,alerts:true,time:'08:00',shift:7,called:false,hcT:'35',hcH:'60',hc:null,moreSeen:false};
+const D = () => DAYS[S.day];
+const t = (k,v) => { let s = (STR[S.lang][k] ?? STR.en[k] ?? k); if (v) for (const x in v) s = s.split('{'+x+'}').join(v[x]); return s; };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const deg = c => (S.unit === 'F' ? Math.round(c * 9 / 5 + 32) : Math.round(c)) + '°';
+const lvText = l => t('lv.' + l);
+const cityName = () => S.lang === 'ka' ? CITY_KA[S.city] : S.city;
+
+const P = {
+  gear:'M12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6zM12 2.5v3M12 18.5v3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M2.5 12h3M18.5 12h3M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1',
+  pin:'M12 21s-6.5-5.7-6.5-11a6.5 6.5 0 0 1 13 0c0 5.3-6.5 11-6.5 11zM12 7.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4z',
+  chevD:'M6 9l6 6 6-6',chevR:'M9 6l6 6-6 6',backA:'M15 5l-7 7 7 7',arrow:'M5 12h14M13 6l6 6-6 6',
+  house:'M4 11l8-7 8 7M6 9.5V20h4.5v-5.5h3V20H18V9.5',cal:'M4 6.5h16V20H4zM4 10.5h16M8.5 3.5v5M15.5 3.5v5',
+  map:'M3 6.5l6-2.5 6 2.5 6-2.5v13.5L15 20l-6-2.5L3 20zM9 4v13.5M15 6.5V20',
+  flame:'M12 3c1.2 3.4 5.2 5.4 5.2 10a5.2 5.2 0 0 1-10.4 0c0-2.6 1.5-4.1 2.6-5.1.3 1.9 1.2 2.9 2.6 3.1-.1-3.2-1-5.6 0-8z',
+  noflame:'M12 3c1.2 3.4 5.2 5.4 5.2 10a5.2 5.2 0 0 1-10.4 0c0-2.6 1.5-4.1 2.6-5.1.3 1.9 1.2 2.9 2.6 3.1-.1-3.2-1-5.6 0-8zM4 4l16 16',
+  drop:'M12 3.5c3 4 6 7.4 6 10.8a6 6 0 0 1-12 0c0-3.4 3-6.8 6-10.8z',
+  wind:'M3 9h11.5a3 3 0 1 0-3-3M3 15h15a3 3 0 1 1-3 3M3 12h8',
+  cloud:'M7 18.5h10.5a4 4 0 0 0 .4-8 6 6 0 0 0-11.6 1.1A3.7 3.7 0 0 0 7 18.5z',
+  thermo:'M10 14.2V5a2 2 0 1 1 4 0v9.2a4 4 0 1 1-4 0zM12 9v7',
+  info:'M12 11v6M12 7.6v.4M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z',
+  phone:'M5.5 4h3.6l1.9 4.6-2.4 1.6a11 11 0 0 0 5.2 5.2l1.6-2.4 4.6 1.9v3.6a2 2 0 0 1-2 2A16 16 0 0 1 3.5 6a2 2 0 0 1 2-2z',
+  check:'M5 12.5l4.5 4.5L19 7.5',x:'M6 6l12 12M18 6L6 18',
+  cig:'M3 14h13.5v3.5H3zM19 14v3.5M21.5 14v3.5M16.5 10.5c0-2 2.5-2 2.5-4.5',
+  bottle:'M10 3h4v4.2l2 3V21H8V10.2l2-3zM8 14h8',
+  car:'M4 16.5V12l2-5h12l2 5v4.5zM4 16.5v2.5h3v-2.5M17 16.5v2.5h3v-2.5M4 12h16M7.5 14.3h.01M16.5 14.3h.01',
+  bag:'M5 8h14l-1 13H6zM9 8V6a3 3 0 0 1 6 0v2',
+  sat:'M8.5 8.5l3 3M14 4l6 6-3 3-6-6zM4 14l6 6 3-3-6-6zM11.5 11.5l2.5 2.5M17 17.5a3.5 3.5 0 0 0 3.5-3.5',
+  tree:'M12 2.5L6 11h2.8L5 17h6v4.5h2V17h6l-3.8-6H18z',
+  sun:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4'
+};
+const I = (n, s = 20, extra = '') => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}><path d="${P[n]}"/></svg>`;
+const tree = (cls) => `<svg class="tr ${cls}" viewBox="0 0 24 24" aria-hidden="true"><use href="#tree"/></svg>`;
+
+/* heat index: the same formula as Application/core/heat.py */
+function heatIndex(tc, rh) {
+  const f = tc * 9 / 5 + 32;
+  let hi = 0.5 * (f + 61 + (f - 68) * 1.2 + rh * 0.094);
+  if (hi >= 80) hi = -42.379 + 2.04901523*f + 10.14333127*rh - 0.22475541*f*rh - 0.00683783*f*f - 0.05481717*rh*rh + 0.00122874*f*f*rh + 0.00085282*f*rh*rh - 0.00000199*f*f*rh*rh;
+  const level = hi < 80 ? 'Safe' : hi < 90 ? 'Caution' : hi < 103 ? 'Extreme Caution' : hi < 125 ? 'Danger' : 'Extreme Danger';
+  return {f: hi, c: (hi - 32) * 5 / 9, level};
+}
+function km(a, b) {
+  const r = x => x * Math.PI / 180, dLat = r(b[0] - a[0]), dLon = r(b[1] - a[1]);
+  const h = Math.sin(dLat/2)**2 + Math.cos(r(a[0])) * Math.cos(r(b[0])) * Math.sin(dLon/2)**2;
+  return Math.round(12742 * Math.asin(Math.sqrt(h)));
+}
+const realFires = () => D().fires.filter(f => !f.factory);
+function nearest() {
+  const c = CITIES[S.city]; let best = null;
+  for (const f of realFires()) { const d = km(c, [f.lat, f.lon]); if (!best || d < best.d) best = {d, f}; }
+  return best;
+}
+function worstDay() {
+  const w = D().week; let bi = 0;
+  w.forEach((d, i) => { if (DL.indexOf(d[0]) > DL.indexOf(w[bi][0])) bi = i; });
+  return bi;
+}
+const dayName = (i, long) => i === 0 ? (long ? t('Today') : t('today')) : WD[S.lang][long ? 'l' : 's'][(TODAY_WD + i) % 7];
+
+/* ---------- map of Georgia (a drawing, not the live satellite map) ---------- */
+const GEO = [[40.0,43.38],[40.6,43.55],[41.2,43.42],[41.8,43.24],[42.4,43.2],[42.9,43.15],[43.4,42.92],[43.9,42.76],[44.5,42.72],[44.95,42.74],[45.3,42.55],[45.75,42.48],[45.62,42.22],[46.05,42.04],[46.45,41.92],[46.72,41.8],[46.58,41.55],[46.2,41.38],[45.6,41.32],[45.2,41.22],[44.85,41.22],[44.35,41.2],[43.75,41.12],[43.45,41.18],[43.2,41.3],[42.8,41.5],[42.5,41.45],[42.0,41.5],[41.55,41.52],[41.62,41.7],[41.62,41.95],[41.66,42.15],[41.5,42.48],[41.2,42.74],[40.85,42.96],[40.45,43.12],[40.0,43.38]];
+const PX = ([lat, lon]) => [((lon - 39.8) / 7.1 * 520).toFixed(1), ((43.75 - lat) / 2.85 * 280).toFixed(1)];
+function mapSVG(big) {
+  const d = 'M' + GEO.map(([lon, lat]) => PX([lat, lon]).join(',')).join('L') + 'Z';
+  const fires = D().fires.map((f, i) => {
+    const [x, y] = PX([f.lat, f.lon]);
+    const tap = big ? ` data-act="fire" data-arg="${i}" role="button" tabindex="0" aria-label="${esc(f.place)}" style="cursor:pointer"` : '';
+    if (f.factory) return `<g${tap}><rect x="${x-7}" y="${y-7}" width="14" height="14" rx="3" fill="#475569" stroke="#fff" stroke-width="2"/>${big ? `<circle cx="${x}" cy="${y}" r="22" fill="transparent"/>` : ''}</g>`;
+    const r = {small:7, medium:10, large:13}[f.size], c = FIRE_C[f.size], o = f.old ? .55 : 1;
+    return `<g${tap} opacity="${o}">${f.old ? '' : `<circle class="ring" cx="${x}" cy="${y}" r="${r}" fill="${c}"/>`}<circle cx="${x}" cy="${y}" r="${r}" fill="${c}" stroke="#fff" stroke-width="2"/>${big ? `<circle cx="${x}" cy="${y}" r="22" fill="transparent"/>` : ''}</g>`;
+  }).join('');
+  const cityPts = big ? ['Tbilisi','Kutaisi','Batumi'] : [S.city];
+  const cities = cityPts.map(n => { const [x, y] = PX(CITIES[n]); const nm = S.lang === 'ka' ? CITY_KA[n] : n, east = CITIES[n][1] > 44;
+    return `<circle cx="${x}" cy="${y}" r="4.5" fill="#18211C"/><text x="${east ? x - 9 : +x + 9}" y="${+y + 5}" text-anchor="${east ? 'end' : 'start'}" font-size="${big ? 15 : 17}" font-weight="600" fill="#18211C" paint-order="stroke" stroke="#F1F5F0" stroke-width="4" font-family="Inter, Noto Sans Georgian, sans-serif">${esc(nm)}</text>`; }).join('');
+  const orbit = 'M-20,250 C120,170 330,80 560,20';
+  const sat = big ? `<path d="${orbit}" fill="none" stroke="#1F4D3A" stroke-width="1.5" stroke-dasharray="5 6" opacity=".7"/>
+    <g>${RM ? '' : `<animateMotion dur="40s" repeatCount="indefinite" path="${orbit}"/>`}<g transform="${RM ? 'translate(330,80) ' : ''}translate(-11,-11) scale(.92)" color="#1F4D3A"><rect width="24" height="24" rx="6" fill="#fff"/>${I('sat',24).replace('<svg ','<svg x="0" y="0" ')}</g></g>` : '';
+  return `<svg class="gmap" viewBox="0 0 520 280" role="img" aria-label="Drawing of Georgia with fire locations">
+    <rect width="520" height="280" fill="#DCE6EA"/><path d="${d}" fill="#F1F5F0" stroke="#8FA796" stroke-width="2" stroke-linejoin="round"/>${sat}${cities}${fires}</svg>`;
+}
+
+/* ---------- fire spread, a small version of the app's forest simulation ---------- */
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let x = Math.imul(seed ^ seed >>> 15, 1 | seed); x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x; return ((x ^ x >>> 14) >>> 0) / 4294967296; }; }
+function fire(rows, cols, start, p, w, seed) {
+  const s = new Array(rows * cols).fill(0), rnd = rng(seed); s[start] = 1;
+  return {s, step() {
+    const nb = [];
+    s.forEach((v, i) => { if (v !== 1) return; const r = Math.floor(i / cols), c = i % cols;
+      for (const [dr, dc] of [[0,1],[0,-1],[1,0],[-1,0]]) { const rr = r + dr, cc = c + dc;
+        if (rr < 0 || cc < 0 || rr >= rows || cc >= cols) continue; const j = rr * cols + cc;
+        if (s[j] === 0 && rnd() < p * Math.max(.15, 1 + .9 * (dc * w[0] + dr * w[1]))) nb.push(j); } });
+    s.forEach((v, i) => { if (v === 1) s[i] = 2; }); nb.forEach(j => s[j] = 1);
+    return s.includes(1);
+  }, burned() { return s.filter(v => v > 0).length; }};
+}
+const startCell = (rows, cols) => S.day === 'danger' ? Math.floor(rows / 2) * cols + 1 : cols + 1;
+const cellCls = (i, v) => 's' + ((i * 7 + (i >> 3)) % 4) + (v === 1 ? ' f' : v === 2 ? ' b' : '');
+
+/* ---------- screens ---------- */
+function band() {
+  return `<header class="band"><div class="brow"><div class="brand"><img src="img/heat_seeker_mark.png" alt="">Heat-Seeker</div>
+    <button class="ib" data-act="sheet" data-arg="settings" aria-label="${t('settings')}">${I('gear',24)}</button></div>
+    <button class="chip" data-act="sheet" data-arg="place">${I('pin',18)}<span>${esc(cityName())}</span>${I('chevD',16)}</button></header>`;
+}
+function tabs(cur) {
+  const T = [['today','house'],['forecast','cal'],['fires','map']];
+  return `<nav class="tabs">${T.map(([k, ic]) => `<button class="tab" data-act="tab" data-arg="${k}" ${cur === k ? 'aria-current="page"' : ''}><span class="ti">${I(ic, 22)}</span>${t('tab.' + k)}</button>`).join('')}</nav>`;
+}
+const lvSize = w => w.length <= 8 ? 62 : w.length <= 11 ? 48 : 40;
+
+function todayHTML() {
+  const d = D(), lv = d.level, [c, tint] = DC[lv], idx = DL.indexOf(lv), word = lvText(lv);
+  const cig = d.sim.cig, nf = nearest(), n = realFires().length, wi = worstDay(), wl = d.week[wi][0];
+  const h = heatIndex(d.t, d.rh);
+  const mini = Array.from({length: 50}, (_, i) => tree(cellCls(i, 0))).join('');
+  const bars = d.week.map((x, i) => { const k = DL.indexOf(x[0]); return `<div class="${i === 0 ? 'now' : ''}"><i style="height:${18 + k * 13}%;background:${DC[x[0]][0]}"></i><span>${i === 0 ? t('Today') : dayName(i)}</span></div>`; }).join('');
+  return `<div class="verdict rise" style="--lv:${c};--tint:${tint}">
+    <div class="cap">${t('fdt')}</div>
+    <div class="lvword D" style="font-size:${lvSize(word)}px">${word}</div>
+    <p class="mean">${t('mean.' + lv)}</p>
+    <div class="scale" aria-hidden="true">${DL.map(l => `<i style="background:${DC[l][0]}"></i>`).join('')}<b class="marker" style="left:${(idx + .5) / 6 * 100}%"></b></div>
+    <div class="ends"><span>${lvText('Very low')}</span><span>${lvText('Extreme')}</span></div>
+    <button class="btn" data-act="sheet" data-arg="actions">${t('wycd')} ${I('arrow', 18)}</button>
+    <div class="live"><span class="dot"></span>${t('live', {t: d.updated})}</div></div>
+  <button class="door rise d1" data-act="sim"><div class="dh">${t('door1')}${I('chevR', 18)}</div>
+    <div class="mini" data-mini>${mini}</div><div class="dt">${t('door1t', {n: cig.avg})}</div></button>
+  <button class="door rise d2" data-act="tab" data-arg="fires"><div class="dh">${t('door2')}${I('chevR', 18)}</div>
+    ${mapSVG(false)}<div class="dt">${n ? t('door2t', {n, km: nf.d}) : t('door2none')}</div></button>
+  <button class="door rise d3" data-act="tab" data-arg="forecast"><div class="dh">${t('door3')}${I('chevR', 18)}</div>
+    <div class="bars" aria-hidden="true">${bars}</div><div class="dt">${t('door3t', {d: dayName(wi, true), l: lvText(wl)})}</div></button>
+  <div class="card heat rise d4"><span style="color:${HC[h.level]};margin-top:2px">${I('thermo', 26)}</span><div>
+    <div class="cap">${t('heatcap')}</div><div class="hv">${t('feels', {t: deg(h.c)})}</div>
+    <div style="font-weight:600;color:${HC[h.level]}">${t('hl.' + h.level)}</div><div class="dt" style="margin-top:2px">${t('ha.' + h.level)}</div></div></div>
+  <div class="wx rise d5"><img src="img/weather_${d.sky}.png" alt=""><span class="t">${deg(d.t)}</span>
+    <ul><li>${I('drop', 14)}${d.rh}% ${t('hum')}</li><li>${I('wind', 14)}${t('kmh', {n: d.wind})} ${t('dirs')[d.dir]}</li><li>${I('cloud', 14)}${d.clouds}% ${t('cloud')}</li></ul></div>`;
+}
+
+function forecastHTML() {
+  const d = D(), lv = d.level, [c, tint] = DC[lv], idx = DL.indexOf(lv), cx = 150, cy = 150, r = 112;
+  const pt = a => [cx + r * Math.cos(a * Math.PI / 180), cy + r * Math.sin(a * Math.PI / 180)].map(v => v.toFixed(1)).join(' ');
+  const arcs = DL.map((l, i) => `<path d="M${pt(180 + i * 30 + 1.2)} A${r} ${r} 0 0 1 ${pt(180 + (i + 1) * 30 - 1.2)}" stroke="${DC[l][0]}" stroke-width="26" fill="none"/>`).join('');
+  const wi = worstDay();
+  const rows = d.week.map((x, i) => `<li class="${i === 0 ? 'now' : ''}"><b>${dayName(i, true)}</b><img src="img/weather_${x[2]}.png" alt=""><span class="tm">${deg(x[1])}</span><span class="lv" style="color:${DC[x[0]][0]}"><i style="background:${DC[x[0]][0]}"></i>${lvText(x[0])}</span></li>`).join('');
+  const hc = S.hc;
+  return `<h1 class="h1">Forecast</h1>
+  <div class="card rise" style="--lv:${c};background:${tint};border-color:color-mix(in srgb,${c} 30%,transparent)">
+    <div class="cap" style="text-align:center">Fire danger today</div>
+    <svg class="gauge" viewBox="20 24 260 140" aria-hidden="true">${arcs}<g class="needle" style="transform:rotate(${(idx + .5) * 30}deg)"><line x1="150" y1="150" x2="58" y2="150" stroke="#18211C" stroke-width="5" stroke-linecap="round"/></g><circle cx="150" cy="150" r="11" fill="#18211C"/><circle cx="150" cy="150" r="4" fill="#fff"/></svg>
+    <div class="D" style="text-align:center;font-weight:700;font-size:46px;line-height:1;color:${c};margin-top:4px">${lvText(lv)}</div>
+    <div class="cap" style="margin-top:16px;color:var(--ink);font-weight:700;font-size:16px">Why the danger is ${lv.toLowerCase()} today</div>
+    <ul class="why">${d.why.map(([ic, b, s]) => `<li><span style="color:${c}">${I(ic, 22)}</span><div><b>${b}</b><span>${s}</span></div></li>`).join('')}</ul>
+    <div class="fwi"><span>Fire Weather Index ${d.fwi} · EFFIS</span><button class="ib" style="color:var(--muted);width:44px;height:44px" data-act="sheet" data-arg="fwi" aria-label="About the Fire Weather Index">${I('info', 20)}</button></div></div>
+  <div class="card rise d1"><div class="dh">The next 7 days</div><ul class="wk">${rows}</ul>
+    <p class="peak">Worst day: <b style="color:${DC[d.week[wi][0]][0]}">${dayName(wi, true)} (${lvText(d.week[wi][0])})</b></p></div>
+  <div class="card rise d2"><div class="dh">How hot does it feel?</div><p class="dt" style="margin-top:6px">Check any temperature and humidity.</p>
+    <form class="hc" data-form="hc"><label>Temperature (°${S.unit})<input inputmode="decimal" data-in="hcT" value="${esc(S.hcT)}"></label><label>Humidity (%)<input inputmode="decimal" data-in="hcH" value="${esc(S.hcH)}"></label>
+    <button class="btn" type="submit" style="grid-column:1/-1;margin-top:2px">Check</button></form>
+    ${hc ? hc.err ? `<div class="hcres">Enter a number for temperature and humidity.</div>` : `<div class="hcres"><div class="hv D" style="font-size:26px;font-weight:700">Feels like ${deg(hc.c)}</div><div style="font-weight:600;color:${HC[hc.level]}">${t('hl.' + hc.level)}</div><div class="dt" style="margin-top:2px">${t('ha.' + hc.level)}</div></div>` : ''}</div>`;
+}
+
+function firesHTML() {
+  const d = D(), fs = realFires();
+  const sum = fs.length ? `<p class="sum" style="color:#C62828">${fs.length} fires in Georgia in the last 5 days</p>` : `<p class="sum" style="color:#1E7A46">No fires in Georgia in the last 5 days</p>`;
+  const list = d.fires.map((f, i) => f.factory
+    ? `<li><button data-act="fire" data-arg="${i}"><span class="fi" style="background:#E2E8F0;color:#475569">${I('car', 20).replace(P.car, 'M3 20V10l5 3V10l5 3V6h3l1-3h2l1 3v14zM7 16h2M11 16h2M15 16h2')}</span><span><b>${esc(f.place)}, ${esc(f.region)}</b><span>Probably factory heat, not a fire · ${esc(f.when)}</span></span>${I('chevR', 16, 'class="ch"')}</button></li>`
+    : `<li><button data-act="fire" data-arg="${i}"><span class="fi" style="background:${FIRE_C[f.size]}26;color:${FIRE_C[f.size] === '#EAB308' ? '#A87C00' : FIRE_C[f.size]}">${I('flame', 22)}</span><span><b>${esc(f.place)}, ${esc(f.region)}</b><span>${esc(f.when)} · ${f.size[0].toUpperCase() + f.size.slice(1)} fire</span></span>${I('chevR', 16, 'class="ch"')}</button></li>`).join('');
+  return `<h1 class="h1">Fires</h1>${sum}<p class="sum2">${d.world.toLocaleString('en')} large fires around the world in the last 2 days · NASA satellites</p>
+  <div class="mapc rise">${mapSVG(true)}<div class="leg"><span><svg width="26" height="12" aria-hidden="true"><circle cx="5" cy="6" r="4" fill="#EAB308"/><circle cx="18" cy="6" r="6" fill="#DC2626"/></svg>Fire (bigger is stronger)</span><span><svg width="12" height="12" aria-hidden="true"><rect width="12" height="12" rx="3" fill="#475569"/></svg>Factory heat, not a fire</span><span>${I('sat', 16)}Satellite now</span></div></div>
+  ${d.fires.length ? `<ul class="fl rise d1">${list}</ul>` : `<div class="empty rise d1"><b>Nothing to show today</b>When NASA satellites spot a fire in Georgia, it appears here and on the map.</div>`}`;
+}
+
+function simHTML(thumb) {
+  const d = D(), k = S.case, c = d.sim[k], rows = 10, cols = 10;
+  let state = new Array(100).fill(0);
+  if (thumb && c.go) { const f = fire(rows, cols, startCell(rows, cols), c.p, d.w, 3); let g = 0; while (f.step() && g++ < 60); state = f.s; }
+  const cells = state.map((v, i) => tree(cellCls(i, v))).join('');
+  const lvl = c.go ? c.lvl : 'Very low';
+  const res = c.go
+    ? `<div class="res"><span class="n D" data-count="${c.avg}" style="color:${DC[lvl][0]}">${c.avg}</span><span style="font-weight:600">of 100 trees burn on average</span></div>
+       <p class="dt" style="margin-top:4px">A fire starts in ${c.chance} of 100 forests. The worst one lost ${c.worst} trees. ${SIMMEAN[lvl]}</p>`
+    : `<div class="res"><span class="n D" style="color:#1E7A46">0</span><span style="font-weight:600">trees burn</span></div>
+       <p class="dt" style="margin-top:4px">${c.why === 'wet' ? 'The forest is too wet: heat alone can’t start a fire today.' : 'Under clouds, broken glass can’t focus enough sunlight to start a fire.'}</p>`;
+  return `<header class="simtop"><button class="ib" data-act="simback" aria-label="Back">${I('backA', 24)}</button><h2>What a fire would do here</h2></header>
+  <div class="body">
+    <div class="cases" role="group" aria-label="How the fire starts">${Object.entries(CASES).map(([key, [name, img]]) => `<button class="case" data-act="case" data-arg="${key}" aria-pressed="${k === key}"><img src="img/${img}" alt="">${name}</button>`).join('')}</div>
+    <div class="forest" data-forest>${cells}</div>
+    <div class="windl"><span style="display:flex;align-items:center;gap:6px">${I('wind', 18)}Wind ${d.wind} km/h pushes a fire ${d.push}</span><button class="btn2" data-act="replay">Play again</button></div>
+    <div class="run" data-run>${thumb ? '' : '&nbsp;'}</div>
+    ${res}
+    <p class="dt" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">${CASES[k][2]} Each result is the average of 300 simulated forests in today’s weather.</p>
+  </div>`;
+}
+
+function obHTML(step) {
+  const top = `<div class="obtop"><div class="brand"><img src="img/heat_seeker_mark.png" alt="">Heat-Seeker</div>
+    <div class="prog">${[1,2,3].map(i => `<i class="${i <= step ? 'on' : ''}"></i>`).join('')}</div><div class="obstep">${t('obstep', {n: step})}</div></div>`;
+  let body = '', foot = '';
+  if (step === 1) {
+    body = `<h1 class="h1">Choose a language<br><span style="font-size:28px">აირჩიეთ ენა</span></h1>
+      ${[['en','English'],['ka','ქართული']].map(([k, n]) => `<button class="lang" data-act="oblang" data-arg="${k}" aria-pressed="${S.lang === k}">${n}<span class="ring2">${S.lang === k ? I('check', 16) : ''}</span></button>`).join('')}`;
+    foot = `<button class="btn" data-act="obnext">${t('next')} ${I('arrow', 18)}</button>`;
+  } else if (step === 2) {
+    const pts = [['flame', '#FDE0DE', '#C62828', 'ob2a'], ['sat', '#E3EAE2', '#1F4D3A', 'ob2b'], ['tree', '#DCEBDF', '#1A7F4B', 'ob2c']];
+    body = `<h1 class="h1">${t('ob2t')}</h1><ul class="does">${pts.map(([ic, bg, fg, k], i) => `<li class="rise d${i + 1}"><span class="ic" style="background:${bg};color:${fg}">${I(ic, 26)}</span>${t(k)}</li>`).join('')}</ul>`;
+    foot = `<button class="btn" data-act="obnext">${t('next')} ${I('arrow', 18)}</button><button class="back" data-act="obback">${t('back')}</button>`;
+  } else {
+    const times = ['06:00','07:00','08:00','09:00','10:00'], shifts = [5, 7, 10];
+    body = `<h1 class="h1">${t('ob3t')}</h1><p class="dt" style="margin:0 0 6px;font-size:15px">${t('ob3i')}</p>
+      <div class="ntf ${S.morning ? '' : 'off'}"><div class="top"><span style="color:#D97706">${I('sun', 24)}</span><div><b>${t('mt')}</b><p>${t('md')}</p></div>
+        <button class="sw" role="switch" aria-checked="${S.morning}" aria-label="${t('mt')}" data-act="toggle" data-arg="morning"></button></div>
+        <label class="when">${t('mat')}<select data-ch="time" ${S.morning ? '' : 'disabled'}>${times.map(x => `<option ${x === S.time ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div>
+      <div class="ntf ${S.alerts ? '' : 'off'}"><div class="top"><span style="color:#EA580C">${I('thermo', 24)}</span><div><b>${t('at')}</b><p>${t('ad', {n: S.shift + '°'})}</p></div>
+        <button class="sw" role="switch" aria-checked="${S.alerts}" aria-label="${t('at')}" data-act="toggle" data-arg="alerts"></button></div>
+        <label class="when">${t('aat')}<select data-ch="shift" ${S.alerts ? '' : 'disabled'}>${shifts.map(x => `<option value="${x}" ${x === S.shift ? 'selected' : ''}>${x}°</option>`).join('')}</select></label></div>`;
+    foot = `<button class="btn" data-act="obdone">${t('start')}</button><button class="back" data-act="obback">${t('back')}</button>`;
+  }
+  return top + `<div class="obbody">${body}</div><div class="obfoot">${foot}</div>`;
+}
+
+function loadingHTML(done) {
+  return `<div class="loading"><img src="img/heat_seeker_mark.png" alt=""><div class="nm">Heat-Seeker</div><p>${t('tagline')}</p>
+    <div class="lstrip" aria-hidden="true">${DL.map((l, i) => `<i class="${done ? 'on' : ''}" style="background:${DC[l][0] === '#8E1414' ? '#E4572E' : DC[l][0]}"></i>`).join('')}</div>
+    <div class="lstep" data-lstep>${done ? t('lr') : t('lw')}</div></div>`;
+}
+
+/* ---------- sheets ---------- */
+function sheetHTML(name, fresh) {
+  const d = D(); let h = '';
+  const head = (title, sub) => `<div class="shead"><div><h2>${title}</h2>${sub ? `<div class="cap">${sub}</div>` : ''}</div><button class="close" data-act="close" aria-label="Close">${I('x', 22)}</button></div>`;
+  if (name === 'actions') {
+    const lv = d.level;
+    h = head('What you can do today', `Fire danger: <b style="color:${DC[lv][0]}">${lv}</b>`) +
+      `<ul class="acts">${ACTS[lv].map(([ic, s]) => `<li><span style="color:${ic === 'check' ? '#1E7A46' : DC[lv][0]}">${I(ic, 24)}</span>${s}</li>`).join('')}</ul>
+      <div class="call"><b style="font-size:16px">See smoke or fire?</b><p class="dt" style="margin-top:2px">Call the emergency number straight away, then move away from it.</p>
+      <button class="btn" data-act="call">${I('phone', 20)} Call 112</button>${S.called ? `<p class="dt" style="margin:8px 0 0;text-align:center">In the real app this button calls 112. The prototype doesn’t dial.</p>` : ''}</div>
+      <p class="mission">Most forest fires are started by people. Every fire that never starts saves a forest.</p>`;
+  } else if (name === 'settings') {
+    const times = ['06:00','07:00','08:00','09:00','10:00'];
+    h = head(t('settings')) +
+      `<div class="lbl">Language</div><div class="seg">${[['en','English'],['ka','ქართული']].map(([k, n]) => `<button data-act="lang" data-arg="${k}" aria-pressed="${S.lang === k}">${n}</button>`).join('')}</div>
+      <div class="lbl">Temperature unit</div><div class="seg">${[['C','Celsius (°C)'],['F','Fahrenheit (°F)']].map(([k, n]) => `<button data-act="unit" data-arg="${k}" aria-pressed="${S.unit === k}">${n}</button>`).join('')}</div>
+      <div class="lbl">Notifications</div>
+      <div class="ntf ${S.morning ? '' : 'off'}"><div class="top"><div><b>Morning message</b><p>The weather and a tip for the day, with a fire warning when the danger is high.</p></div><button class="sw" role="switch" aria-checked="${S.morning}" aria-label="Morning message" data-act="toggle" data-arg="morning"></button></div>
+        <label class="when">Arrives at<select data-ch="time" ${S.morning ? '' : 'disabled'}>${times.map(x => `<option ${x === S.time ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div>
+      <div class="ntf ${S.alerts ? '' : 'off'}"><div class="top"><div><b>Big temperature change</b><p>When it gets ${S.shift}° warmer or colder than at the same time yesterday.</p></div><button class="sw" role="switch" aria-checked="${S.alerts}" aria-label="Big temperature change" data-act="toggle" data-arg="alerts"></button></div>
+        <label class="when">Warn me at<select data-ch="shift" ${S.alerts ? '' : 'disabled'}>${[5,7,10].map(x => `<option value="${x}" ${x === S.shift ? 'selected' : ''}>${x}°</option>`).join('')}</select></label></div>
+      <div class="lbl">Data sources</div><p class="dt" style="margin-top:4px">Weather: Open-Meteo. Fires: NASA FIRMS (VIIRS NOAA-21). Places and map: © OpenStreetMap contributors.</p>`;
+  } else if (name === 'place') {
+    h = head('Change place', 'Pick a city, or search any town or village in Georgia') +
+      `<div style="margin-top:8px">${Object.keys(CITIES).map(c => `<button class="pick" data-act="city" data-arg="${c}" aria-pressed="${S.city === c}">${S.lang === 'ka' ? CITY_KA[c] : c}</button>`).join('')}</div>
+      <p class="dt">In the prototype every place shows the same sample weather; only the distances to fires change.</p>`;
+  } else if (name === 'fwi') {
+    const R = [['Very low','under 5.2'],['Low','5.2 to 11.2'],['Moderate','11.2 to 21.3'],['High','21.3 to 38'],['Very high','38 to 50'],['Extreme','50 and over']];
+    h = head('About the danger level') +
+      `<p class="dt" style="font-size:15px">Heat-Seeker uses the Fire Weather Index, the system Canada and the European Forest Fire Information System (EFFIS) use. It tracks how dry the forest is, from the top leaves down to the deep soil, using the noon temperature, humidity, wind and rain of the last two months.</p>
+      <ul class="rows">${R.map(([l, r]) => `<li><span style="display:flex;align-items:center;gap:8px;color:var(--ink)"><i style="width:12px;height:12px;border-radius:3px;background:${DC[l][0]};display:inline-block"></i>${l}</span><span>${r}</span></li>`).join('')}</ul>
+      <p class="dt">Today’s index is ${d.fwi}.</p>`;
+  } else if (name === 'fire') {
+    const f = d.fires[S.fire] || d.fires[0]; if (!f) return '';
+    const dist = km(CITIES[S.city], [f.lat, f.lon]);
+    const map = `https://www.google.com/maps/search/?api=1&query=${f.lat},${f.lon}`;
+    h = f.factory
+      ? head(esc(f.place), esc(f.region)) + `<div class="empty" style="margin-top:12px"><b>Probably factory heat, not a fire</b>Near ${esc(f.site)}. Satellites have seen heat here on ${f.days} different days, which a forest fire wouldn’t do.</div>
+        <ul class="rows"><li><span>Seen</span><span>${esc(f.when)}</span></li><li><span>From ${esc(S.city)}</span><span>${dist} km</span></li></ul>`
+      : head(esc(f.place), esc(f.region)) + `<ul class="rows"><li><span>Seen</span><span>${esc(f.when)}</span></li>
+        <li><span>Size</span><span style="color:${FIRE_C[f.size] === '#EAB308' ? '#A87C00' : FIRE_C[f.size]}">${f.size[0].toUpperCase() + f.size.slice(1)} fire, seen ${f.seen} ${f.seen === 1 ? 'time' : 'times'}</span></li>
+        <li><span>From ${esc(S.city)}</span><span>${dist} km</span></li><li><span>Fire power</span><span style="color:var(--faint)">${f.mw} MW</span></li></ul>
+        <a class="btn" href="${map}" target="_blank" rel="noopener" style="text-decoration:none">${I('map', 20)} Open in Google Maps</a>`;
+  }
+  return `<div class="scrim ${fresh ? 'sfresh' : ''}" data-act="close"><div class="sheet" data-act="noop" role="dialog" aria-modal="true"><div class="grab"></div>${h}</div></div>`;
+}
+
+/* ---------- assemble ---------- */
+function screen(st, o) {
+  if (st.view === 'ob') return `<div class="${o.fresh ? 'fresh' : ''}" style="display:contents">${obHTML(st.ob)}</div>`;
+  if (st.view === 'loading') return loadingHTML(o.thumb);
+  if (st.view === 'sim') return `<div class="${o.fresh ? 'fresh' : ''}" style="display:contents">${simHTML(o.thumb)}</div>`;
+  const body = st.tab === 'today' ? todayHTML() : st.tab === 'forecast' ? forecastHTML() : firesHTML();
+  const more = st.tab === 'today' && !S.moreSeen && !o.thumb ? `<div class="more" data-more>${I('chevD', 14)}${t('more')}</div>` : '';
+  return band() + `<div class="body ${o.fresh ? 'fresh' : ''}">${body}</div>${more}` + tabs(st.tab) + (st.sheet ? sheetHTML(st.sheet, o.sheetFresh) : '');
+}
+
+const app = document.getElementById('app');
+let last = {}, timers = [];
+const clearTimers = () => { timers.forEach(x => { clearInterval(x); clearTimeout(x); }); timers = []; };
+function render() {
+  const st = {view: S.view, ob: S.ob, tab: S.tab, sheet: S.sheet};
+  const key = [st.view, st.ob, st.tab].join('/'), fresh = key !== last.key, sheetFresh = st.sheet && (st.sheet !== last.sheet || S.fire !== last.fire);
+  const oldBody = app.querySelector('.body'), oldSheet = app.querySelector('.sheet');
+  const keep = !fresh && oldBody ? oldBody.scrollTop : 0, keepS = !sheetFresh && oldSheet ? oldSheet.scrollTop : 0;
+  last = {key, sheet: st.sheet, fire: S.fire};
+  clearTimers();
+  app.innerHTML = screen(st, {fresh: fresh && !RM, sheetFresh: sheetFresh && !RM});
+  const nb = app.querySelector('.body'); if (nb) nb.scrollTop = keep;
+  const ns = app.querySelector('.sheet'); if (ns) ns.scrollTop = keepS;
+  document.documentElement.lang = S.lang;
+  effects(st, fresh);
+  panel();
+}
+
+function countUp(el) {
+  const to = +el.dataset.count; if (RM || !to) return;
+  const t0 = performance.now(), dur = 700;
+  const f = now => { const p = Math.min(1, (now - t0) / dur); el.textContent = Math.round(to * (1 - (1 - p) ** 3)); if (p < 1) requestAnimationFrame(f); };
+  el.textContent = '0'; requestAnimationFrame(f);
+}
+function effects(st, fresh) {
+  if (st.view === 'loading') {
+    const bars = [...app.querySelectorAll('.lstrip i')], lab = app.querySelector('[data-lstep]');
+    if (RM) { bars.forEach(b => b.classList.add('on')); timers.push(setTimeout(() => { S.view = 'app'; S.tab = 'today'; render(); }, 600)); return; }
+    bars.forEach((b, i) => timers.push(setTimeout(() => { b.classList.add('on'); if (i === 3) lab.textContent = t('ld'); if (i === 5) lab.textContent = t('lr'); }, 250 + i * 260)));
+    timers.push(setTimeout(() => { S.view = 'app'; S.tab = 'today'; render(); }, 2200));
+    return;
+  }
+  if (st.view === 'app' && st.tab === 'today') {
+    const body = app.querySelector('.body'), more = app.querySelector('[data-more]');
+    if (body && more) body.addEventListener('scroll', () => { if (body.scrollTop > 60) { S.moreSeen = true; more.style.opacity = 0; } }, {passive: true});
+    const mini = app.querySelector('[data-mini]'), c = D().sim.cig;
+    if (mini && c.go && !RM) {
+      const cells = [...mini.children]; let f, seed = 11, pause = 0;
+      const reset = () => { f = fire(5, 10, startCell(5, 10), Math.min(.6, c.p + .04), D().w, seed++); };
+      const paint = () => f.s.forEach((v, i) => cells[i].setAttribute('class', 'tr ' + cellCls(i, v)));
+      reset(); paint();
+      timers.push(setInterval(() => { if (pause > 0) { if (--pause === 0) { reset(); paint(); } return; } if (!f.step()) pause = 6; paint(); }, 420));
+    }
+  }
+  if (st.view === 'sim') {
+    const d = D(), c = d.sim[S.case], cells = [...app.querySelectorAll('[data-forest] .tr')], run = app.querySelector('[data-run]');
+    app.querySelectorAll('[data-count]').forEach(el => { if (fresh) countUp(el); });
+    const start = startCell(10, 10);
+    if (!c.go) {
+      cells[start].setAttribute('class', 'tr ' + cellCls(start, 1)); run.textContent = 'A spark lands…';
+      timers.push(setTimeout(() => { cells[start].setAttribute('class', 'tr ' + cellCls(start, 0)); run.textContent = 'This time: the spark went out.'; }, RM ? 0 : 1100));
+      return;
+    }
+    const f = fire(10, 10, start, c.p, d.w, 100 + S.run * 17);
+    const paint = () => f.s.forEach((v, i) => cells[i].setAttribute('class', 'tr ' + cellCls(i, v)));
+    const end = () => { run.innerHTML = `This time: <b>${f.burned()} of 100 trees</b> burned. The wind pushed the fire ${d.push}.`; };
+    if (RM) { let g = 0; while (f.step() && g++ < 80); paint(); end(); return; }
+    paint(); run.textContent = `Fire spreading, the wind pushes it ${d.push}…`;
+    const id = setInterval(() => { const on = f.step(); paint(); run.textContent = `Fire spreading… ${f.burned()} trees so far`; if (!on) { clearInterval(id); end(); } }, 300);
+    timers.push(id);
+  }
+}
+
+/* ---------- control panel and overview ---------- */
+function panel() {
+  document.getElementById('dayseg').innerHTML = [['danger','Dangerous day'],['calm','Calm day']].map(([k, n]) => `<button data-act="day" data-arg="${k}" aria-pressed="${S.day === k}">${n}</button>`).join('');
+  document.getElementById('langseg').innerHTML = [['en','English'],['ka','ქართული']].map(([k, n]) => `<button data-act="lang" data-arg="${k}" aria-pressed="${S.lang === k}">${n}</button>`).join('');
+}
+const SHOTS = [['First launch: language',{view:'ob',ob:1}],['First launch: what it does',{view:'ob',ob:2}],['First launch: warnings',{view:'ob',ob:3}],['Loading',{view:'loading'}],
+  ['Today',{view:'app',tab:'today'}],['What you can do',{view:'app',tab:'today',sheet:'actions'}],['Fire simulation',{view:'sim'}],['Forecast',{view:'app',tab:'forecast'}],
+  ['Fires',{view:'app',tab:'fires'}],['Fire details',{view:'app',tab:'fires',sheet:'fire'}],['Settings',{view:'app',tab:'today',sheet:'settings'}]];
+function overview() {
+  document.getElementById('strip').innerHTML = SHOTS.map(([name, st], i) => {
+    if (st.sheet === 'fire' && !D().fires.length) return '';
+    return `<div class="tw" role="button" tabindex="0" aria-label="Open ${name}" data-act="jump" data-arg="${i}"><div class="tbox" aria-hidden="true" inert><div class="thumb"><div class="scr">${screen({view: st.view, ob: st.ob, tab: st.tab, sheet: st.sheet}, {thumb: true})}</div></div></div><small>${name}</small></div>`;
+  }).join('');
+}
+
+/* ---------- events ---------- */
+function act(a, arg) {
+  switch (a) {
+    case 'noop': return;
+    case 'day': S.day = arg; S.fire = 0; S.hc = null; if (S.sheet === 'fire' && !D().fires.length) S.sheet = null; break;
+    case 'lang': case 'oblang': S.lang = arg; break;
+    case 'unit': S.unit = arg; S.hc = null; break;
+    case 'restart': S.view = 'ob'; S.ob = 1; S.sheet = null; S.moreSeen = false; last = {}; break;
+    case 'jump': { const st = SHOTS[+arg][1]; S.view = st.view; S.ob = st.ob || 1; S.tab = st.tab || 'today'; S.sheet = st.sheet || null; if (st.sheet === 'fire') S.fire = 1; S.called = false;
+      if (innerWidth < 900) document.querySelector('.phone').scrollIntoView({behavior: RM ? 'auto' : 'smooth', block: 'start'}); break; }
+    case 'obnext': S.ob++; break;
+    case 'obback': S.ob--; break;
+    case 'obdone': S.view = 'loading'; break;
+    case 'toggle': S[arg] = !S[arg]; break;
+    case 'tab': S.tab = arg; S.sheet = null; break;
+    case 'sheet': S.sheet = arg; S.called = false; break;
+    case 'close': S.sheet = null; break;
+    case 'fire': S.fire = +arg; S.sheet = 'fire'; break;
+    case 'city': S.city = arg; S.sheet = null; break;
+    case 'call': S.called = true; break;
+    case 'sim': S.view = 'sim'; break;
+    case 'simback': S.view = 'app'; S.tab = 'today'; break;
+    case 'case': S.case = arg; S.run = 1; last.key = null; break;
+    case 'replay': S.run++; last.key = 'keep'; break;
+  }
+  render(); if (['day','lang','unit','restart'].includes(a) || (a === 'toggle')) overview();
+}
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]'); if (!el) return;
+  if (el.tagName === 'A') return;
+  act(el.dataset.act, el.dataset.arg);
+});
+document.addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[role=button][data-act]')) { e.preventDefault(); act(e.target.dataset.act, e.target.dataset.arg); }
+  if (e.key === 'Escape' && S.sheet) { S.sheet = null; render(); }
+});
+document.addEventListener('change', e => {
+  const k = e.target.dataset.ch; if (!k) return;
+  if (k === 'time') S.time = e.target.value; if (k === 'shift') S.shift = +e.target.value;
+  render(); overview();
+});
+document.addEventListener('input', e => { const k = e.target.dataset.in; if (k) S[k] = e.target.value; });
+document.addEventListener('submit', e => {
+  if (!e.target.matches('[data-form=hc]')) return; e.preventDefault();
+  const tv = parseFloat(String(S.hcT).replace(',', '.')), hv = parseFloat(String(S.hcH).replace(',', '.'));
+  if (!isFinite(tv) || !isFinite(hv) || hv < 0 || hv > 100) S.hc = {err: true};
+  else S.hc = heatIndex(S.unit === 'F' ? (tv - 32) * 5 / 9 : tv, hv);
+  render();
+});
+
+render(); overview();
+}
+</script>
+</body>
+</html>

@@ -32,6 +32,8 @@ class Onboarding:
         self.app = app
         self.finished = finished
         self.step = 1
+        # A browser can't show notifications, so the web version skips the warnings step
+        self.steps = 2 if app.page.web else STEPS
         self.morning_on = app.morning != "off"
         self.alerts_on = app.alerts != "off"
         self.body = ft.AnimatedSwitcher(
@@ -137,6 +139,12 @@ class Onboarding:
                 await app.save_setting("notify_allowed", "yes")
         self.finished.set()
 
+    def start_button(self) -> ft.FilledButton:
+        start = primary_button(self.app.t("survey.done"), self.finish)
+        start.height = 60
+        start.style.text_style.size = 20
+        return start
+
     # --- drawing -------------------------------------------------------------------------------
     def render(self):
         app, t = self.app, self.app.t
@@ -144,14 +152,14 @@ class Onboarding:
                         color=CARD, color_blend_mode=ft.BlendMode.SRC_IN)
         bars = [ft.Container(height=5, expand=True, border_radius=3,
                              bgcolor=CARD if n <= self.step else ft.Colors.with_opacity(0.25, CARD))
-                for n in range(1, STEPS + 1)]
+                for n in range(1, self.steps + 1)]
         self.header.content = ft.SafeArea(
             ft.Container(
                 ft.Column(
                     [ft.Row([logo, display("Heat-Seeker", size=25, color=CARD)], spacing=8, tight=True),
                      ft.Container(height=8),
                      ft.Row(bars, spacing=6),
-                     left(t("ob.step", n=self.step), size=13, color=ft.Colors.with_opacity(0.8, CARD))],
+                     left(t("ob.step", n=self.step, total=self.steps), size=13, color=ft.Colors.with_opacity(0.8, CARD))],
                     spacing=6, tight=True,
                 ),
                 padding=ft.Padding.only(left=PAGE_PADDING, right=PAGE_PADDING, top=8, bottom=16),
@@ -173,15 +181,15 @@ class Onboarding:
                      self.point(ft.CupertinoIcons.FLAME, "#C62828", "#FDE0DE", "ob.does1"),
                      self.point(ft.Icons.SATELLITE_ALT, BAND, "#E3EAE2", "ob.does2"),
                      self.point(ft.Icons.PARK, "#1A7F4B", MINT, "ob.does3")]
-            buttons = [primary_button(t("survey.next"), lambda e: self.go(3), icon=ft.CupertinoIcons.ARROW_RIGHT), back]
+            if self.steps == 2:
+                buttons = [self.start_button(), back]
+            else:
+                buttons = [primary_button(t("survey.next"), lambda e: self.go(3), icon=ft.CupertinoIcons.ARROW_RIGHT), back]
         else:
             items = [heading("ob.warn"), left(t("ob.warn_intro"), size=15, color=MUTED), ft.Container(height=4),
                      self.warning("morning", self.morning_on, ft.CupertinoIcons.SUN_MAX, "#D97706"),
                      self.warning("alert", self.alerts_on, ft.CupertinoIcons.THERMOMETER, "#EA580C")]
-            start = primary_button(t("survey.done"), self.finish)
-            start.height = 60
-            start.style.text_style.size = 20
-            buttons = [start, back]
+            buttons = [self.start_button(), back]
         self.body.content = ft.Container(
             ft.Column(
                 [ft.Column(items, spacing=14, scroll=ft.ScrollMode.AUTO, expand=True,

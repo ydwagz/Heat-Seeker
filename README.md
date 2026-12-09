@@ -213,7 +213,7 @@ pip install -r requirements-dev.txt
 python -m pytest tests
 ```
 
-**465 checks** in `tests/`:
+**492 checks** in `tests/`:
 
 | File | What it checks |
 |---|---|
@@ -222,6 +222,8 @@ python -m pytest tests
 | `test_fire_sim.py` | wind direction, fire spreading only to neighbours, fires always burning out, a higher FWI burning more |
 | `test_fire_marks.py` | dot colour and size from heat, spread and age |
 | `test_nasa_firms.py` | distances, the industrial-site check, `days_seen`, the border check against Georgia's outline, saved place names, and the one-request-a-second lookups (with the network faked) |
+| `test_shared.py` | the web version's shared cache: one request for many visitors, no kept errors, a second between OpenStreetMap requests |
+| `test_ads.py` | which layout each browser width gets, the ad gutters leaving the width to the screens, and reading `ads.json` (a broken file means "Your ad here" everywhere) |
 | `test_briefing.py` | what Today says: the actions for each danger level, days since rain, the worst day of the week, the distance to the nearest fire, and the simulation's level |
 | `test_world.py` | worldwide grouping, small fires left out abroad, the industrial rule abroad, satellite orbits (altitude, sun-synchronous reach, period) |
 | `test_day_icons.py` | which weather picture each forecast day gets, and that a trace of rain doesn't count as a rainy day |
@@ -347,6 +349,44 @@ flet run --android
 
 Scan the QR code with the Flet app. Changes to the code reload on the phone as soon as they are saved. (Use `--ios` for an iPhone.)
 
+### In a browser (web version)
+
+The same app runs as a website, on phones and computers. Python runs on the server and the browser only draws the screens, so the FIRMS key never reaches visitors:
+
+```bash
+cd Application
+```
+
+```bash
+../env/bin/python web.py
+```
+
+Then open <http://localhost:8550>. On Windows use `..\env\Scripts\python.exe web.py`. Other phones and computers on the same Wi-Fi can open `http://<this computer's IP>:8550`.
+
+What's different from the app:
+- **A website layout on a computer.** In a window 900 px or wider, a green bar runs across the top with the logo, the tabs (Today, Forecast, Fires), the place and Settings. The screens use the width: Today's cards sit two by two, the Forecast gauge sits beside the week, and the Fires map sits beside the list. A narrow ad gutter at each edge holds a 160 × 600 space (120 × 600 under 1280 px) and stays put while the page scrolls. The screens stop growing at 1240 px, so very wide monitors don't stretch them.
+- **The phone layout on a phone.** Under 900 px, it looks like the app, with one thin ad banner just above the tabs. It's hidden on the full-screen simulation. Every ad space is marked **Ad**, and ads never use the fire danger colours.
+- **Renting a space.** An empty space shows "Your ad here" and a **Rent this space** button. It opens a request form, which doesn't send anything yet ("Renting opens soon"). To show a real ad, put the picture in `Application/assets/ads/` and fill in `Application/ads.json`, then restart the server:
+
+  ```json
+  "left": {"image": "/ads/bakery.png", "link": "https://example.ge"}
+  ```
+
+- **No notifications.** A browser can't show them, so first launch has two steps instead of three, and Settings hides the two warnings.
+- **Visitors share the data.** NASA's fire data is fetched once every 10 minutes for everyone, and place names are looked up once for everyone, at most one a second (`core/shared.py`). A hundred visitors cost about the same requests as one.
+
+**Putting it online.** The `Dockerfile` in the main folder builds the web version for any host that runs containers, such as [Render](https://render.com) or [Fly.io](https://fly.io). Create a web service from this repository, and set `FIRMS_KEY` as a secret environment variable there. `.env` is deliberately left out of the container. The host sets `PORT` itself. To try the container locally:
+
+```bash
+docker build -t heat-seeker-web .
+```
+
+```bash
+docker run -p 8550:8550 -e FIRMS_KEY=your_key_here heat-seeker-web
+```
+
+Before showing paid ads, check the data providers' terms. Open-Meteo's free API is for non-commercial use only, and a site that earns money from ads needs one of its paid API plans. NASA FIRMS and OpenStreetMap ask for fair use, which the shared cache takes care of.
+
 ### As an Android app (APK)
 
 The build downloads Flutter, Java and the Android SDK the first time (about 8–10 GB) and takes 15–30 minutes; later builds take a few minutes.
@@ -406,10 +446,14 @@ Heat-Seeker/
 │   ├── screenshots/           Screenshots used in this README (v1.7/ holds the old ones)
 │   ├── design/prototype/      The clickable HTML prototype of the 2.1 redesign
 │   └── superpowers/plans/     The plan the redesign was built from
+├── Dockerfile                 The web version as a container, for hosting it online
+├── requirements-web.txt       What the web version needs on a server
 ├── tests/                     Automated checks (python -m pytest tests)
 ├── validation/                The industrial heat filter checked against a month of real data
 └── Application/
     ├── main.py                Starts the app (window, theme, first launch)
+    ├── web.py                 Starts the web version (python web.py, then localhost:8550)
+    ├── ads.json               Which ad each web ad space shows (empty: "Your ad here")
     ├── app.py                 The app's state: settings, data loading, notifications, navigation
     ├── translations.py        All interface and notification text in English and Georgian
     ├── Testing.py             Test mode values
@@ -424,6 +468,8 @@ Heat-Seeker/
     │   ├── sheets.py          Place search and Settings
     │   ├── navigation.py      Header, tab bar, "More below" hints
     │   ├── views.py           Builds all screens in the chosen language
+    │   ├── ads.py             The web version's ad spaces, the phone banner and the rent form
+    │   ├── web_layout.py      The web version on a computer: top bar, wide screens, ad gutters
     │   ├── loading.py         The loading screen with the danger colours
     │   ├── home.py            Day names, weather pictures and the rows of the 7-day list
     │   ├── dial.py            The fire danger gauge
@@ -438,6 +484,7 @@ Heat-Seeker/
     │   ├── fire_sim.py        Forest fire simulation and the 300-forest prediction
     │   ├── briefing.py        What Today says: actions per level, dry days, worst day, nearest fire
     │   ├── fire_marks.py      Colour and size of the fire dots on the map
+    │   ├── shared.py          Web version: one cache and request spacing for all visitors
     │   ├── nasa_firms.py      NASA FIRMS fires, the border check, saved place names, factory heat
     │   ├── world_fires.py     Large fires around the world, same rules as in Georgia
     │   ├── orbits.py          Where the fire-spotting satellites are now (from TLE orbits)

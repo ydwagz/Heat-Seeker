@@ -3,13 +3,15 @@ import json
 import math
 import os
 import sys
-import time
+import threading
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
 import truststore
 from dotenv import load_dotenv
+
+from core.shared import RequestGate, TimedCache
 
 # Windows certificate store for HTTPS behind antivirus scanning; not on Android (see heat.py)
 if sys.platform == "win32":
@@ -27,8 +29,20 @@ NOMINATIM_URL = "https://nominatim.openstreetmap.org/reverse"
 USER_AGENT = "HeatSeeker-student-project"
 
 
+# The web version runs every visitor in one process: they share FIRMS answers for 10 minutes
+# (FIRMS itself updates every few hours) and space their OpenStreetMap requests a second apart.
+FIRMS_CACHE = TimedCache(600)
+NOMINATIM_GATE = RequestGate(1.0)
+
+
 def fetch_fires(bbox: str = GEORGIA_BBOX, days: int = DAYS, start: date | None = None) -> list[dict]:
-    """Detections in `bbox`: the last `days` days, or `days` days from `start` (FIRMS allows 1-5)."""
+    """Detections in `bbox`: the last `days` days, or `days` days from `start` (FIRMS allows 1-5).
+    Each caller gets its own copies, so one visitor's changes never reach another's."""
+    rows = FIRMS_CACHE.get((bbox, days, start), lambda: download_fires(bbox, days, start))
+    return [dict(row) for row in rows]
+
+
+def download_fires(bbox: str, days: int, start: date | None) -> list[dict]:
     url = f"{FIRMS_URL}/{FIRMS_KEY}/{SOURCE}/{bbox}/{days}"
     if start:
         url += f"/{start:%Y-%m-%d}"
@@ -41,6 +55,7 @@ def fetch_fires(bbox: str = GEORGIA_BBOX, days: int = DAYS, start: date | None =
 
 
 def look_up_address(lat: str, lon: str, lang: str = "en") -> dict:
+    NOMINATIM_GATE.wait()  # Nominatim allows at most 1 request per second, from all visitors together
     response = requests.get(
         NOMINATIM_URL,
         params={"lat": lat, "lon": lon, "format": "json", "accept-language": lang},
@@ -132,13 +147,22 @@ class PlaceBook:
         return json.dumps(self.places, ensure_ascii=False, separators=(",", ":"))
 
 
+SHARED_PLACES = PlaceBook()  # every visitor's answers, while the server runs
+SHARED_LOCK = threading.Lock()
+
+
 def look_up_cells(spots: list[tuple[tuple[float, float], str, str]], lang: str, book: PlaceBook):
-    """Yield (cell, address) for each (cell, lat, lon), one OpenStreetMap request per second,
-    saving every answer in `book`. Only real requests are spaced out."""
-    for i, (cell, lat, lon) in enumerate(spots):
-        if i:
-            time.sleep(1)  # Nominatim allows at most 1 request per second
-        book.put(cell, lang, look_up_address(lat, lon, lang))
+    """Yield (cell, address) for each (cell, lat, lon), saving every answer in `book`.
+    A place another visitor of the web version already asked about is answered without a request;
+    real requests are spaced a second apart by `look_up_address`."""
+    for cell, lat, lon in spots:
+        with SHARED_LOCK:
+            address = SHARED_PLACES.get(cell, lang)
+        if address is None:
+            address = look_up_address(lat, lon, lang)
+            with SHARED_LOCK:
+                SHARED_PLACES.put(cell, lang, address)
+        book.put(cell, lang, address)
         yield cell, book.get(cell, lang)
 
 

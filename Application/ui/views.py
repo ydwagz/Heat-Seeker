@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING
 
 import flet as ft
 
+from ui import web_layout
+from ui.ads import BANNER_HEIGHT, banner as ad_banner
 from ui.fires import FiresView
 from ui.forecast import ForecastView
 from ui.navigation import BottomNav, Header, screen
@@ -21,26 +23,32 @@ class Views:
     """The three tabs (Today, Forecast, Fires) and the full-screen simulation, built in the app's
     current language."""
 
-    def __init__(self, app: App):
+    def __init__(self, app: App, layout: str = "phone"):
+        """`layout`: "phone" (the app), "banner" (the web version on a phone: an ad strip just
+        above the tabs) or "wide" (the web version on a computer: see ui/web_layout.py)."""
         self.app = app
+        self.wide = layout == "wide"
         self.header = Header(app)
         self.today = TodayView(app)
         self.forecast = ForecastView(app)
         self.fires = FiresView(app)
         self.sim = SimulationView(app)
-        self.nav = BottomNav(app)
 
-        built = [
-            screen(app, self.today.control),
-            screen(app, self.forecast.control),
-            screen(app, self.fires.control),
-            screen(app, self.sim.body, tabs=False),
-        ]
+        if self.wide:
+            web_layout.arrange(self)
+            self.top_tabs = web_layout.TopTabs(app)
+            sim = web_layout.centred(self.sim.body, 560)  # the forest at its own size, not stretched
+            built = [screen(app, view.control, tabs=False) for view in (self.today, self.forecast, self.fires)]
+            built.append(screen(app, sim, tabs=False))
+        else:
+            self.nav = BottomNav(app)
+            extra = BANNER_HEIGHT if layout == "banner" else 0
+            built = [screen(app, view.control, bottom_extra=extra) for view in (self.today, self.forecast, self.fires)]
+            built.append(screen(app, self.sim.body, tabs=False))
         self.screens = [view for view, _ in built]
         # The simulation has its own green bar with a back arrow, instead of the band and the tabs
         self.screens[SIMULATION] = ft.Column([self.sim.header, self.screens[SIMULATION]], spacing=0, expand=True)
         self.hints = [hint for _, hint in built]  # "More below" for each screen
-        self.tabs = ft.Container(self.nav.control, left=0, right=0, bottom=0)
         # Switching tabs cross-fades the screens, a quick and quiet movement
         self.switcher = ft.AnimatedSwitcher(
             self.screens[0],
@@ -51,6 +59,12 @@ class Views:
             switch_out_curve=ft.AnimationCurve.EASE_IN,
             expand=True,
         )
+        if self.wide:
+            self.root = web_layout.root(app, self, app.layout[1])
+            return
+        bottom = ft.Column([ad_banner(app), self.nav.control], spacing=0, tight=True) if layout == "banner" \
+            else self.nav.control
+        self.tabs = ft.Container(bottom, left=0, right=0, bottom=0)  # the banner goes and comes with the tabs
         self.root = ft.Stack(
             [ft.Column([self.header.control, self.switcher], expand=True, spacing=0), self.tabs],
             expand=True,
@@ -58,9 +72,12 @@ class Views:
 
     def show_screen(self, index: int):
         full = index == SIMULATION
-        self.header.control.visible = self.tabs.visible = not full
-        if not full:
-            self.nav.select(index)
+        if self.wide:
+            self.top_tabs.select(index)  # the simulation keeps the top bar, with no tab underlined
+        else:
+            self.header.control.visible = self.tabs.visible = not full
+            if not full:
+                self.nav.select(index)
         self.switcher.content = self.screens[index]
         if self.app.loader is None:  # while loading, App._hide_loader starts the first peek
             self.app.peek(index)

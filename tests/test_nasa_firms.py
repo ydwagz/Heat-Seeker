@@ -80,22 +80,44 @@ def test_place_book_survives_broken_saved_text_and_forgets_the_oldest(monkeypatc
     assert book.get((41.3, 44.0), "en") == {"village": "41.3"}
 
 
-def test_look_up_cells_saves_answers_and_waits_only_between_requests(monkeypatch):
-    sleeps, asked = [], []
+def test_look_up_cells_saves_answers_and_shares_them_between_visitors(monkeypatch):
+    asked = []
 
     def fake_look_up(lat, lon, lang="en"):
         asked.append((lat, lon, lang))
         return {"village": "X", "country_code": "ge"}
 
     monkeypatch.setattr(firms, "look_up_address", fake_look_up)
-    monkeypatch.setattr(firms.time, "sleep", sleeps.append)
-    book = firms.PlaceBook()
+    monkeypatch.setattr(firms, "SHARED_PLACES", firms.PlaceBook())
     spots = [((41.7, 44.8), "41.701", "44.801"), ((42.27, 42.69), "42.268", "42.694")]
+    book = firms.PlaceBook()
     answers = list(firms.look_up_cells(spots, "ka", book))
     assert [cell for cell, _ in answers] == [(41.7, 44.8), (42.27, 42.69)]
     assert asked == [("41.701", "44.801", "ka"), ("42.268", "42.694", "ka")]
-    assert sleeps == [1]  # one pause between two requests, none before the first or after the last
     assert book.get((42.27, 42.69), "ka") == {"village": "X", "country_code": "ge"} and book.changed
+    # A second visitor of the web version gets the same names without a single request
+    other = firms.PlaceBook()
+    assert [address for _, address in firms.look_up_cells(spots, "ka", other)] == [
+        {"village": "X", "country_code": "ge"}] * 2
+    assert len(asked) == 2 and other.changed
+    # ...but another language is its own question
+    list(firms.look_up_cells(spots[:1], "en", other))
+    assert asked[-1] == ("41.701", "44.801", "en")
+
+
+def test_fetch_fires_is_shared_but_each_caller_gets_copies(monkeypatch):
+    downloads = []
+
+    def fake_download(bbox, days, start):
+        downloads.append(bbox)
+        return [{"latitude": "41.7", "frp": "3.0"}]
+
+    monkeypatch.setattr(firms, "download_fires", fake_download)
+    monkeypatch.setattr(firms, "FIRMS_CACHE", firms.TimedCache(600))
+    first = firms.fetch_fires()
+    first[0]["frp"] = "changed by one visitor"
+    assert firms.fetch_fires() == [{"latitude": "41.7", "frp": "3.0"}]
+    assert downloads == [firms.GEORGIA_BBOX]
 
 
 def test_place_name_prefers_the_settlement_and_region():

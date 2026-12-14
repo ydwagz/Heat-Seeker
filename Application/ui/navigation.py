@@ -22,7 +22,7 @@ from ui.theme import (
     PAGE_PADDING,
     font_for,
 )
-from ui.widgets import display, test_tag, text
+from ui.widgets import band_leaves, display, test_tag, text
 
 if TYPE_CHECKING:  # for type hints only; importing at run time would be circular
     from app import App
@@ -201,13 +201,17 @@ class Header:
         top = ft.Row([self.brand, self.gear], alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
         self.control = ft.Container(
             bgcolor=BAND,
-            content=ft.SafeArea(
-                ft.Container(
-                    ft.Column([top, ft.Row([location], spacing=0)], spacing=4, tight=True),
-                    padding=ft.Padding.only(left=PAGE_PADDING, right=8, top=6, bottom=14),
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
+            content=ft.Stack([
+                band_leaves(300, right=-70, top=-90),  # the jungle reaching into the band
+                ft.SafeArea(
+                    ft.Container(
+                        ft.Column([top, ft.Row([location], spacing=0)], spacing=4, tight=True),
+                        padding=ft.Padding.only(left=PAGE_PADDING, right=8, top=6, bottom=14),
+                    ),
+                    avoid_intrusions_bottom=False,
                 ),
-                avoid_intrusions_bottom=False,
-            ),
+            ]),
         )
 
     def render(self):

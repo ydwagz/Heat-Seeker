@@ -52,12 +52,14 @@ from ui.loading import LoadingScreen
 from ui.pickers import clock_text, hour_value, parse_clock, parse_shift
 from ui.sheets import GEORGIAN_CITIES, settings_sheet
 from ui.onboarding import Onboarding
-from ui.theme import BAND, CARD, FIRES, INK, PAGE_PADDING, SIMULATION, TODAY, WINDOW_WIDTH
+from ui.theme import (BAND, CARD, DANGER_COLORS, FIRES, FORECAST, INK, PAGE_PADDING, SIMULATION, TODAY,
+                      WINDOW_WIDTH)
 from ui.views import Views
 from ui.widgets import text, title, to_unit
 
 
 WEATHER_REFRESH_SECONDS = 15 * 60  # Open-Meteo updates current weather every 15 minutes
+NOTIFY_BUTTONS = {"today": TODAY, "forecast": FORECAST, "fires": FIRES}  # the buttons under a notification
 NOTIFY_ICON = "ic_stat_heat_seeker"  # android_res/drawable-*/: the app icon as a white silhouette
 MORNING_DAYS = 7  # morning messages written ahead: one per forecast day
 MORNING_ID = 8000  # notification ids MORNING_ID .. MORNING_ID + 6
@@ -551,23 +553,34 @@ class App:
                     except Exception:
                         pass
 
-    async def post(self, id: int, when: datetime, title: str, body: str, kind: str, picture: str) -> bool:
+    async def post(self, id: int, when: datetime, title: str, body: str, kind: str, picture: str,
+                   card: bytes | None = None) -> bool:
         """Hand one notification to the phone; False if notifications are unavailable.
 
         On the left Android shows the app's sun-and-cloud as a white silhouette (NOTIFY_ICON);
         on the right the weather picture for that day (`picture`, e.g. "weather_rain.png").
-        Both are Android resources bundled from android_res/ by the build.
+        Both are Android resources bundled from android_res/ by the build. Pulled open, it shows
+        the weather card (`card`, drawn by ui/notify_card.py), and under it three buttons that open
+        Today, Forecast or Fires.
         """
+        if card:
+            style = ftn.AndroidBigPictureStyle(image=ftn.AndroidBytesBitmap(data=card), content_title=title,
+                                               summary_text=body)
+        else:
+            style = ftn.AndroidBigTextStyle(text=body)  # the whole text, not cut off
+        buttons = [ftn.NotificationAction(id=f"open_{tab}", title=self.t(f"tab.{tab}"))
+                   for tab in NOTIFY_BUTTONS]
         try:
             await self.notifications.schedule(
                 id,
                 when=when,  # no time zone: that time on the phone's own clock
                 title=title,
                 body=body,
+                actions=buttons,
                 options=ftn.NotificationOptions(
                     android=ftn.AndroidOptions(
                         channel=self.channel(kind),
-                        style=ftn.AndroidBigTextStyle(text=body),  # the whole text, not cut off
+                        style=style,
                         color=BAND,
                         large_icon=ftn.AndroidDrawableBitmap(name="notify_" + picture.removesuffix(".png")),
                     ),
@@ -577,8 +590,50 @@ class App:
         except Exception:
             return False
 
-    def morning_text(self, day: dict) -> tuple[str, str]:
-        """Title and text of one morning's message."""
+    def on_notification_button(self, e):
+        """Today, Forecast or Fires pressed under a notification: open that screen. When the
+        press started the app, the screens aren't built yet: build() opens it."""
+        tab = (e.action_id or "").removeprefix("open_")
+        if tab not in NOTIFY_BUTTONS:
+            return
+        index = NOTIFY_BUTTONS[tab]
+        if self.views is None:
+            self.screen = index
+        else:
+            self.go_to(index)
+
+    def card_for(self, day: dict, temp: float, message: str) -> bytes | None:
+        """The weather card in a notification, or None if it can't be drawn (no Pillow)."""
+        try:
+            from ui.notify_card import Card, draw_card
+        except ImportError:
+            return None
+        t, unit = self.t, self.unit
+        hours = [h for h in day.get("hours") or [] if h is not None]
+        high = day.get("tmax") if day.get("tmax") is not None else (max(hours) if hours else None)
+        low = min(hours) if hours else None
+        picture = day_icon_name(day)
+        level = day["fwi"].danger
+        degrees = lambda c: f"{to_unit(c, unit):.0f}°"  # noqa: E731
+        try:
+            return draw_card(Card(
+                place=self.city_name(),
+                temp=f"{to_unit(temp, unit):.0f}",
+                unit=f"°{unit}",
+                picture=picture,
+                condition=t(f"sky.{picture.removesuffix('.png')}"),
+                temp_range=f"{degrees(high)} ~ {degrees(low)}" if high is not None and low is not None else "",
+                danger_label=t("card.danger"),
+                danger_word=t(f"danger.{level}"),
+                danger_colors=DANGER_COLORS[level],
+                message=message,
+            ))
+        except Exception:
+            return None  # a card that can't be drawn never stops the message itself
+
+    def morning_text(self, day: dict) -> tuple[str, str, float, str]:
+        """Title and text of one morning's message, and for its card the temperature at that
+        hour and the advice."""
         t = self.t
         hour = self.morning_at.hour
         temp = hour_value(day.get("hours"), hour)
@@ -598,7 +653,7 @@ class App:
             wind=f"{wind:.0f}",
             advice=t(f"morning.advice.{advice}"),
         )
-        return t("morning.title", city=self.city_name()), body
+        return t("morning.title", city=self.city_name()), body, temp, t(f"morning.advice.{advice}")
 
     async def schedule_mornings(self):
         """Write the next mornings' messages from the latest forecast and hand them to the phone.
@@ -618,8 +673,9 @@ class App:
             when = datetime.combine(datetime.strptime(day["date"], "%Y-%m-%d").date(), self.morning_at)
             if when <= local_now:
                 continue  # today's time has passed
-            title, body = self.morning_text(day)
-            if not await self.post(MORNING_ID + i, when, title, body, "morning", day_icon_name(day)):
+            title, body, temp, advice = self.morning_text(day)
+            card = await asyncio.to_thread(self.card_for, day, temp, advice)
+            if not await self.post(MORNING_ID + i, when, title, body, "morning", day_icon_name(day), card):
                 return  # notifications blocked or unavailable: the rest of the app carries on
 
     def alert_text(self, shift: dict) -> tuple[str, str]:
@@ -648,12 +704,14 @@ class App:
         await self.drop_other_channels()
         local_now = datetime.strptime(self.weather["time"], "%Y-%m-%dT%H:%M")
         series = hourly_series(self.fire_days[-(ALERT_SLOTS + 8):])
-        pictures = {d["date"]: day_icon_name(d) for d in self.fire_days}
+        days = {d["date"]: d for d in self.fire_days}
         shifts = daily_shifts(series, local_now, shift_c=self.alert_shift)
         for i, (when, shift) in enumerate((s["when"], s) for s in shifts[:ALERT_SLOTS]):
             title, body = self.alert_text(shift)
-            picture = pictures.get(f"{shift['date']:%Y-%m-%d}", "weather_sun.png")
-            if not await self.post(ALERT_ID + i, when, title, body, "alert", picture):
+            day = days.get(f"{shift['date']:%Y-%m-%d}")
+            picture = day_icon_name(day) if day else "weather_sun.png"
+            card = await asyncio.to_thread(self.card_for, day, shift["temp"], body) if day else None
+            if not await self.post(ALERT_ID + i, when, title, body, "alert", picture, card):
                 return
 
     async def load_fires(self, e=None):

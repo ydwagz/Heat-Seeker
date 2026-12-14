@@ -88,11 +88,17 @@ A full-screen 10×10 forest. Pick a cause: **Heat alone**, **Broken glass** (it 
 - **Morning message** every day at the chosen time: the temperature and wind for that hour, and what the day is good for (*good for camping*, *good for the beach*, *too dangerous to go outside*, …).
 - **Big temperature change** when it gets warmer or colder than at the same time the day before by the number of degrees you choose (7° unless changed), between 9:00 and 21:00.
 - Both use the app's language and unit, show the app icon and the day's weather picture, and arrive even when the app is closed.
+- **Pulled open, they show a weather card**: the place, the temperature, the day's highest and lowest, the sky, the fire danger as a word on its colour, and the advice or the warning. Under the card there are three buttons, **Today**, **Forecast** and **Fires**, which open the app on that screen.
+
+<p align="center"><img src="docs/screenshots/notification-card.png" width="420" alt="The weather card in the morning message"> <img src="docs/screenshots/notification-card-ka.png" width="420" alt="The weather card in Georgian, on a hot day"></p>
+
+Android only lets an app fill in its own standard notification layout, so the card is a picture. `ui/notify_card.py` draws it with [Pillow](https://python-pillow.org) from the app's fonts and weather pictures when the messages are planned.
 
 ### Everywhere
 - **Settings** (the gear): language, °C or °F, and the two warnings.
 - **Change place**: search any town or village in Georgia, or pick one of 8 cities.
 - **Loading**: the six danger colours light up one by one while the weather and fires load, then the cards rise in.
+- **A jungle around the screens**: palm fronds, monstera and banana leaves reach in from the corners behind the cards and into the green header. They are pale sage, so text over them stays easy to read. They're drawn in Python (`ui/leaves.py`), not photos; to change them, edit that file and run `env/bin/python scripts/draw_jungle.py`.
 - **Fits any phone width**, checked at 360 px in both languages. When a screen goes on below the edge, a "More below" button says so.
 
 ---
@@ -213,7 +219,7 @@ pip install -r requirements-dev.txt
 python -m pytest tests
 ```
 
-**492 checks** in `tests/`:
+**506 checks** in `tests/`:
 
 | File | What it checks |
 |---|---|
@@ -222,6 +228,7 @@ python -m pytest tests
 | `test_fire_sim.py` | wind direction, fire spreading only to neighbours, fires always burning out, a higher FWI burning more |
 | `test_fire_marks.py` | dot colour and size from heat, spread and age |
 | `test_nasa_firms.py` | distances, the industrial-site check, `days_seen`, the border check against Georgia's outline, saved place names, and the one-request-a-second lookups (with the network faked) |
+| `test_notify_card.py` | the notification card (size, round corners, file size, Georgian and long texts, a forecast day with or without its range) and the jungle leaves |
 | `test_shared.py` | the web version's shared cache: one request for many visitors, no kept errors, a second between OpenStreetMap requests |
 | `test_ads.py` | which layout each browser width gets, the ad gutters leaving the width to the screens, and reading `ads.json` (a broken file means "Your ad here" everywhere) |
 | `test_briefing.py` | what Today says: the actions for each danger level, days since rain, the worst day of the week, the distance to the nearest fire, and the simulation's level |
@@ -441,7 +448,8 @@ While test mode is on, a **Test data** tag is shown next to the logo, so test va
 Heat-Seeker/
 ├── scripts/
 │   ├── build_apk.bat          Builds the Android APK on Windows (tools kept on E:)
-│   └── build_apk.sh           Builds the Android APK on Linux or macOS
+│   ├── build_apk.sh           Builds the Android APK on Linux or macOS
+│   └── draw_jungle.py         Draws the leaf pictures in Application/assets/jungle/
 ├── docs/
 │   ├── screenshots/           Screenshots used in this README (v1.7/ holds the old ones)
 │   ├── design/prototype/      The clickable HTML prototype of the 2.1 redesign
@@ -469,6 +477,8 @@ Heat-Seeker/
     │   ├── navigation.py      Header, tab bar, "More below" hints
     │   ├── views.py           Builds all screens in the chosen language
     │   ├── ads.py             The web version's ad spaces, the phone banner and the rent form
+    │   ├── notify_card.py     The weather card picture in notifications (Pillow)
+    │   ├── leaves.py          The jungle leaves, drawn with Pillow
     │   ├── web_layout.py      The web version on a computer: top bar, wide screens, ad gutters
     │   ├── loading.py         The loading screen with the danger colours
     │   ├── home.py            Day names, weather pictures and the rows of the 7-day list

@@ -16,7 +16,7 @@ import flet as ft
 
 from ui.ads import COLUMN_HEIGHT, ad_space
 from ui.theme import BAND, CANVAS, CARD, FIRES, FORECAST, PAGE_PADDING, TODAY, font_for
-from ui.widgets import text
+from ui.widgets import band_leaves, text, with_jungle
 
 if TYPE_CHECKING:  # for type hints only; importing at run time would be circular
     from app import App
@@ -73,14 +73,17 @@ class TopTabs:
 
 def top_bar(views: Views) -> ft.Container:
     header = views.header
-    return ft.Container(
+    row = ft.Container(
         ft.Row(
             [header.brand, ft.Container(width=24), views.top_tabs.control, ft.Container(expand=True),
              header.location, header.gear],
             spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        bgcolor=BAND, height=TOP_BAR_HEIGHT, padding=ft.Padding.only(left=PAGE_PADDING, right=12),
+        padding=ft.Padding.only(left=PAGE_PADDING, right=12), left=0, top=0, right=0, bottom=0,
     )
+    leaves = [band_leaves(340, right=120, top=-150), band_leaves(260, right=-60, top=-110)]
+    return ft.Container(ft.Stack([*leaves, row]), bgcolor=BAND, height=TOP_BAR_HEIGHT,
+                        clip_behavior=ft.ClipBehavior.HARD_EDGE)
 
 
 def pair(left: ft.Control, right: ft.Control) -> ft.Row:
@@ -133,4 +136,6 @@ def root(app: App, views: Views, rail: int) -> ft.Column:
                      spacing=0, expand=True, vertical_alignment=ft.CrossAxisAlignment.STRETCH)
     body = ft.Row([gutter("left"), screens, gutter("right")], spacing=0, expand=True,
                   vertical_alignment=ft.CrossAxisAlignment.STRETCH)
-    return ft.Column([top_bar(views), ft.Container(body, expand=True, bgcolor=CANVAS)], spacing=0, expand=True)
+    # The jungle grows behind the whole page, around the ads too
+    return ft.Column([top_bar(views), ft.Container(with_jungle(body, 560), expand=True, bgcolor=CANVAS)],
+                     spacing=0, expand=True)

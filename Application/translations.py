@@ -545,6 +545,14 @@ STRINGS["en"].update({
     "fires.empty_title": "Nothing to show today",
     "fires.empty": "When NASA satellites spot a fire in Georgia, it appears here and on the map.",
     "fires.naming": "Finding the place…",
+    # The weather card in notifications
+    "card.danger": "Fire danger",
+    "sky.weather_sun": "Sunny",
+    "sky.weather_cloud": "Cloudy",
+    "sky.weather_rain": "Rain",
+    "sky.weather_snow": "Snow",
+    "sky.weather_wind": "Windy",
+    "sky.weather_night": "Clear night",
     # Ad spaces (web version)
     "ads.label": "Ad",
     "ads.yours": "Your ad here",
@@ -699,6 +707,14 @@ STRINGS["ka"].update({
     "fires.empty_title": "დღეს საჩვენებელი არაფერია",
     "fires.empty": "როცა NASA-ს თანამგზავრები საქართველოში ხანძარს შენიშნავენ, ის აქ და რუკაზე გამოჩნდება.",
     "fires.naming": "ადგილს ვეძებთ…",
+    # The weather card in notifications
+    "card.danger": "ხანძრის საფრთხე",
+    "sky.weather_sun": "მზიანი",
+    "sky.weather_cloud": "ღრუბლიანი",
+    "sky.weather_rain": "წვიმა",
+    "sky.weather_snow": "თოვლი",
+    "sky.weather_wind": "ქარიანი",
+    "sky.weather_night": "მოწმენდილი ღამე",
     # Ad spaces (web version)
     "ads.label": "რეკლამა",
     "ads.yours": "თქვენი რეკლამა აქ",

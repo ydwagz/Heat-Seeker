@@ -67,7 +67,8 @@ async def main(page: ft.Page):
     if ftn is not None and not page.web and page.platform in (
         ft.PagePlatform.ANDROID, ft.PagePlatform.ANDROID_TV, ft.PagePlatform.IOS,
     ):
-        app.notifications = ftn.Notifications(android_default_icon=NOTIFY_ICON)  # registers with the page; used for the 8:00 message
+        app.notifications = ftn.Notifications(android_default_icon=NOTIFY_ICON,
+                                              on_action=app.on_notification_button)  # registers with the page; used for the 8:00 message
     await app.load_settings()  # saved language and unit, before anything is drawn
     if not app.onboarded:
         await app.run_onboarding()  # first launch: language, what the app does, and the warnings

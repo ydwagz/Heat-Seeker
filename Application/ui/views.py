@@ -12,7 +12,8 @@ from ui.fires import FiresView
 from ui.forecast import ForecastView
 from ui.navigation import BottomNav, Header, screen
 from ui.simulation import SimulationView
-from ui.theme import SIMULATION
+from ui.theme import NAV_SPACE, SIMULATION
+from ui.widgets import with_jungle
 from ui.today import TodayView
 
 if TYPE_CHECKING:  # for type hints only; importing at run time would be circular
@@ -65,8 +66,10 @@ class Views:
         bottom = ft.Column([ad_banner(app), self.nav.control], spacing=0, tight=True) if layout == "banner" \
             else self.nav.control
         self.tabs = ft.Container(bottom, left=0, right=0, bottom=0)  # the banner goes and comes with the tabs
+        leaves_bottom = NAV_SPACE + (BANNER_HEIGHT if layout == "banner" else 0) - 30
         self.root = ft.Stack(
-            [ft.Column([self.header.control, self.switcher], expand=True, spacing=0), self.tabs],
+            [ft.Column([self.header.control, with_jungle(self.switcher, 280, leaves_bottom)], expand=True, spacing=0),
+             self.tabs],
             expand=True,
         )
 

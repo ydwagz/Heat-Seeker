@@ -199,3 +199,27 @@ def tint_by_danger(box: ft.Container, level: str | None):
     else:
         color, tint = DANGER_COLORS[level]
         box.bgcolor, box.border = tint, ft.Border.all(1.5, ft.Colors.with_opacity(0.45, color))
+
+
+def jungle(size: float, bottom: float = 0) -> list[ft.Control]:
+    """Jungle leaves reaching in from the top-right and bottom-left corners, behind a screen's
+    cards (drawn by scripts/draw_jungle.py). `bottom`: how far up the lower leaves sit, to stay
+    clear of a tab bar. Pale sage, so text over them stays easy to read."""
+    tuck = size * 0.2  # part of each picture past the edge, so the leaves look cut off by it
+    return [
+        ft.Image(src="/jungle/top_right.png", width=size, height=size, fit=ft.BoxFit.CONTAIN,
+                 right=-tuck, top=-tuck * 0.6),
+        ft.Image(src="/jungle/bottom_left.png", width=size, height=size, fit=ft.BoxFit.CONTAIN,
+                 left=-tuck, bottom=bottom - tuck * 0.6),
+    ]
+
+
+def with_jungle(content: ft.Control, size: float, bottom: float = 0) -> ft.Stack:
+    """`content` filling a Stack, with the jungle leaves behind it."""
+    return ft.Stack([*jungle(size, bottom), ft.Container(content, left=0, top=0, right=0, bottom=0)],
+                    expand=True, clip_behavior=ft.ClipBehavior.HARD_EDGE)
+
+
+def band_leaves(size: float, right: float, top: float) -> ft.Image:
+    """Jungle leaves in the green header band, a shade lighter than the band."""
+    return ft.Image(src="/jungle/band.png", width=size, height=size, fit=ft.BoxFit.CONTAIN, right=right, top=top)
